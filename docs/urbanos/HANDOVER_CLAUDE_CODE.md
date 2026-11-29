@@ -1,33 +1,35 @@
 # UrbanOS (VirtualPlanner) — Handover for Claude Code
 
-Written 2026-11-27 by Hark, updated 2026-11-28 (p20). Read this first, then `docs/urbanos/START_HERE.md` and `DEVELOPER_HANDBOOK.md`.
+Written 2026-11-27 by Hark, updated 2026-11-29 (p12-flow merged; only main on GitHub). Read this first, then `docs/urbanos/START_HERE.md` and `DEVELOPER_HANDBOOK.md`.
 
 ## 1. What the project is
 UrbanOS is a Cesium 3D digital twin of Pune (React/TypeScript frontend, FastAPI + SQLite backend, OSM import, in-browser IDM micro-simulation). It is a decision-support tool for city planners (PMC, PCMC, Maha-Metro, PMRDA): Select area → Understand → Explore improvements → Simulate → Compare → Decide. It is not a game. Cities: Skylines 2 only inspires tool ergonomics; every default comes from a real standard (IRC, CPHEEO, Pune USDG). Correctness and honesty come before visuals.
 
 ## 2. Repository
 - Origin: https://github.com/Adi-1626/virtualplanner (owner Aditya). Upstream `sumedhpatil2005` — do not touch.
-- All local branches were pushed to origin on 2026-11-27. origin main = p17-all = 852936b (fast-forwarded 2026-11-27 with user approval).
+- **Only `main` remains on GitHub (user's instruction, 2026-11-29: everything on main, no extra branches).** main = p20-combo line (adopted defaults, harness 51/164) + p12-flow (merged 2026-11-29; p11-sim's last commit c8f311a is the same change as be2740b inside p12-flow). Every other remote branch was deleted on 2026-11-29.
+- Backup of all 69 old branches (heads as they were before deletion): `/workspace/work/UrbanOS-all-branches-2026-11-29.bundle` in the old sandbox. Restore one: `git fetch UrbanOS-all-branches-2026-11-29.bundle 'refs/remotes/origin/p13-validation:refs/heads/p13-validation'` (the bundle stores the 69 heads as `refs/remotes/origin/<name>`; list them with `git bundle list-heads UrbanOS-all-branches-2026-11-29.bundle`).
+- New work: branch locally, push finished work to `main` only.
 - Restore offline: `git clone UrbanOS-git-history.bundle urbanos` (bundle is in the zip the user holds).
 
-### Branch lineage (newest last)
+### Branch lineage (newest last; historical — these branch names now live only in the bundle above, their commits are in main's history except the dropped experiments)
 | Branch | Head | What |
 |---|---|---|
 | next-phase / origin main (before p17) | c83ccd9 | p5–p7: cross-sections, design tools, realistic visuals |
 | p8-basemap | 4f7849e | ion → OSM → neutral ground fallback |
 | p9-calibration | 34ead66 | calibration framework |
 | p10-estimated | 312e731 | estimated city-wide traffic dataset (OFF by default) |
-| p11-sim | c8f311a | simulate user-test fixes (NOT in p17-all; merge decision pending) |
-| p12-flow | ede84db | Simulate→Improve→Design→re-test→Compare flow (NOT in p17-all; pending) |
+| p11-sim | c8f311a | simulate user-test fixes (in main via p12-flow; c8f311a = be2740b) |
+| p12-flow | ede84db | Simulate→Improve→Design→re-test→Compare flow, map key, validation checks as rows — MERGED into main 2026-11-29 (amber rows inside "About these numbers", hidden in demo mode; project check is the second ValidationCheck entry; stopLine hint does not change assignment; merge rule: main's p13–p20 lines kept verbatim, p12 only adds; harness re-run on the merge 51/164, all 164 rows identical to p19 mzg, run dir /workspace/work/merge-run) |
 | p13-validation | fd4b984 | project validation vs estimated data (fails hold-out) |
 | p14 | dccebe9 | synthetic land use + demand v2 ("Synthetic demo model", OFF) |
 | p15-demo | 434e209 | demo mode, gateway balancing, logging, no-red-errors sweep |
 | p16-citywide | 4f85c3e | 41-area city-wide harness + fixes (fix3 30/164) |
 | p17-access / p17-junction / p17-oldcity | 0568d10 / d756529 / b962fdd | the four weak-spot fixes |
-| **p17-all = main** | 852936b | integration of p17 work |
-| p18-pass (pushed, not main) | see git log | harness 50/164 adopted (meter + zip merge); opt-in switches: pockets (POCKET_STREETS), gap delay (P14.priorityGapDelay), unsigned-local gap delay (P14.unsignedLocalGap, MVDR 2017 Reg 7/9); pockets + unsigned-local = 62/164 but D1 +1 / M1 +7 vs adopted, so not adopted; docs/urbanos/P18_PASS.md, run dir /workspace/work/p18-run (STATUS_p18.md, mz.jsonl, pkme.jsonl, classify.md). Branch p18-entry: dropped experiment F (entry give-way, no effect) |
-| p19-demand (pushed, not main) | see git log | demand v4 (congested-time feedback) + V4CC: eligible on hold-out/official but harness 49/164 (hc) and 66/164 with pockets+E (hcpke), M1/D3 worse, not adopted; fix G adopted (ROOM_ANY_LANE + ENTRY_GIVE_WAY default on, harness mzg 51/164, M1 32 -> 20); docs/urbanos/P19_DEMAND.md, run dir /workspace/work/p19-run (STATUS_p19.md, RULE_p19.md, hc/hcpke/mzg.jsonl). Pockets + meter + E on top of G was then run in p20 (C1, not adopted) |
-| p20-combo (pushed, not main) | see git log | pre-registered combos on fix G (RULE_p20 + addenda 1-3, verbatim in docs/urbanos/P20_COMBO.md): C1 pockets+E 64/164 (D1 34, M1 31) dropped; C2 +V4CC 66/164 (M1 27, D3 1) dropped; GH = adopted + fix H 51/164 (M1 19, total not > 51) dropped; C2H/C1+H not run by construction (their blocking band is assignment-side, H is micro-only). Fix H = `NODE_TURNS` (turn-taking for room at nodes without a junction control), opt-in. Defaults unchanged: adopted = mzg 51/164. Run dir /workspace/work/p20-run (STATUS_p20.md, RULE_p20.md, c1/c2/gh.jsonl, cls_mzg.md). Branch p20-fixh = fix H alone (merged into p20-combo) |
+| p17-all | 852936b | integration of p17 work (main on 2026-11-27) |
+| p18-pass (in main's history) | see git log | harness 50/164 adopted (meter + zip merge); opt-in switches: pockets (POCKET_STREETS), gap delay (P14.priorityGapDelay), unsigned-local gap delay (P14.unsignedLocalGap, MVDR 2017 Reg 7/9); pockets + unsigned-local = 62/164 but D1 +1 / M1 +7 vs adopted, so not adopted; docs/urbanos/P18_PASS.md, run dir /workspace/work/p18-run (STATUS_p18.md, mz.jsonl, pkme.jsonl, classify.md). Branch p18-entry: dropped experiment F (entry give-way, no effect) |
+| p19-demand (in main's history) | see git log | demand v4 (congested-time feedback) + V4CC: eligible on hold-out/official but harness 49/164 (hc) and 66/164 with pockets+E (hcpke), M1/D3 worse, not adopted; fix G adopted (ROOM_ANY_LANE + ENTRY_GIVE_WAY default on, harness mzg 51/164, M1 32 -> 20); docs/urbanos/P19_DEMAND.md, run dir /workspace/work/p19-run (STATUS_p19.md, RULE_p19.md, hc/hcpke/mzg.jsonl). Pockets + meter + E on top of G was then run in p20 (C1, not adopted) |
+| p20-combo (became main 2026-11-29, 926d1c1) | see git log | pre-registered combos on fix G (RULE_p20 + addenda 1-3, verbatim in docs/urbanos/P20_COMBO.md): C1 pockets+E 64/164 (D1 34, M1 31) dropped; C2 +V4CC 66/164 (M1 27, D3 1) dropped; GH = adopted + fix H 51/164 (M1 19, total not > 51) dropped; C2H/C1+H not run by construction (their blocking band is assignment-side, H is micro-only). Fix H = `NODE_TURNS` (turn-taking for room at nodes without a junction control), opt-in. Defaults unchanged: adopted = mzg 51/164. Run dir /workspace/work/p20-run (STATUS_p20.md, RULE_p20.md, c1/c2/gh.jsonl, cls_mzg.md). Branch p20-fixh = fix H alone (merged into p20-combo) |
 | p16-m1 | e8b4a25 | rejected experiment (JOIN_JUNCTION_M 24 broke 4 tests) |
 
 Other old branches (ug-*, underground-*, geom-*, dr-*, p4–p7 parts) are already merged into c83ccd9.
@@ -75,14 +77,14 @@ Next honest steps: measured counts/speeds on the D2/D1 roads (RTI/PMC), then re-
 2. DONE: origin main fast-forwarded to p17-all 852936b (2026-11-27).
 3. Remaining weak spots: peak D2 over-capacity at minor give-way approaches (real v/c>1); Sangam Bridge p16_05 downstream signal box saturated (flow-ratio sum 1.73–2.19) — needs signal plan/capacity, not a model trick; IT park p16_13 still 7 gridlocked vehicles at 09:00; MIDC M2 queues; R3 access in old city.
 4. Replays at p16_06/15/16 were done with 30 s courtesy; re-run with 60 s.
-5. Merge decisions: p11-sim and p12-flow into p17-all line; p12/p13 validation banners (project check as ValidationCheck entry).
+5. DONE 2026-11-29: p11-sim / p12-flow merged into main; p12/p13 banners joined (project check as ValidationCheck entry).
 6. Visual backlog: p10 visual bugs (`urbanos/shots/p10/shots.md`), 18 tour findings (`shots/tour/shots.md`): crossings, bus stops, FOB/subway, roundabouts, underground-on-surface, https tiles, terrain label.
 7. Logging gaps: `NO_ROADS_IN_AREA`, `AREA_TOO_LARGE` lack routes; CORS doesn't expose `Content-Disposition`/`X-Findings`.
 
 ## 7. Open decisions for the user
 1. Show the demo-mode switch on the site? Catalogue synthetic wording?
 2. Courtesy rule: minor roads may force entry after 60 s (departs from "main roads never yield"; sourced: Dutta & Ahmed 2017 doi 10.1007/s40534-017-0151-9; TRR 2020 doi 10.1177/0361198120925258).
-3. Merge p11-sim / p12-flow; p12/p13 banners.
+3. DONE 2026-11-29: p11-sim / p12-flow merged into main.
 4. Ever enable estimated flows (`useEstimatedTraffic`, OFF)?
 5. Confirm defaults: IRC:86-2018 speeds, 2.0 m footpath, superelevation 4%/7%, flyover grades 4%/3.3%, 50 m cut-and-cover, CPHEEO 3.0/0.5 m, Realistic/box-girder/Medium tier, CC0 textures.
 6. Which Pune corridor to prove end to end; RTI drafts need address/email/phone/₹10 fee.

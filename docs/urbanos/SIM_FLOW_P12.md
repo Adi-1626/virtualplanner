@@ -5,6 +5,13 @@ against the existing city, and repeat. Before P12 every step of that loop worked
 stitch them together by hand. P12 makes it one round trip, adds a map key that lists only what the map draws, and
 rewrites the validation banner in plain words.
 
+> **Merged into main 2026-11-29 (after P20).** Merge rule: on every overlap the P13–P20 version wins and P12 only adds.
+> So: the validation checks are rows inside P15's amber "About these numbers" (official counts first, then the P13
+> project check as the second `ValidationCheck`; hidden in demo mode; never red — `ValidationBanner` is amber too);
+> round-trip failures are shown neutrally through `userErrorText`; `stopLine` in `staticAssignment.ts` is recorded
+> beside main's unchanged capacity lines and is never read by the assignment. City-wide harness on the merge: 51/164,
+> every row identical to P19's adopted run (`/workspace/work/merge-run`).
+
 Branch `p12-flow` (from `036e805`). Code: `frontend/src/engine/simulation/roundTrip.ts` (engine-free model),
 `frontend/src/shell/roundTripController.ts` (the flow), `frontend/src/shell/roundTrip.ts` and `roundTripNav.ts`
 (wiring and browser history), `frontend/src/components/simulate/RoundTripBar.tsx` (bar and panel),

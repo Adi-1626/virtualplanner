@@ -9,8 +9,8 @@ It is built on VirtualPlanner:
 
 **Honesty rule.** Every value is labelled as measured, modelled/estimated, inferred or hypothetical; outputs are screening, never compliance or approval; unknown stays unknown; facts about projects come only from official government or agency sites.
 
-Status (updated 2026-11-22 IST):
-- All UrbanOS work is on `main` of `Adi-1626/virtualplanner` (last checked at `ba7a003`). CI runs on `main`.
+Status (updated 2026-11-29 IST):
+- All UrbanOS work is on `main` of `Adi-1626/virtualplanner`; it is the only branch on GitHub (P8–P20 and P12 merged 2026-11-29; old branch heads kept in a git bundle, see HANDOVER_CLAUDE_CODE.md §2). CI runs on `main`.
 - Since the first version of these guides (2026-11-14): official-only project facts and the data-freshness updater, Underground screening with reports, the curved geometry editor, live traffic in a Web Worker, Environment refinement and render-on-demand, Projects refinement, an Overpass proxy for fresh clones.
 
 ## The guides, in reading order
