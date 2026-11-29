@@ -51,6 +51,7 @@ Other old branches (ug-*, underground-*, geom-*, dr-*, p4–p7 parts) are alread
 - Gates: `npx tsc -p tsconfig.app.json`, `npx oxlint`, `npx vite build`, `vitest --maxWorkers=1` in chunks (NODE_OPTIONS=--max-old-space-size=4096), `pytest` in backend.
 - City-wide harness: `frontend/src/engine/testing/P16Citywide.test.ts` with env `P16=1 P16_MODE=eval P16_MICRO=1 P17_ACCESS=buildings`, demand asset `urbanos-data/synthetic/demand-v1/out/pune_synthetic_demand_v2.json`, trip ends `trip_ends.csv.gz`. Script: `p17-run/all_run.sh TAG` (9 chunks, resumable, ~30 min on 2 CPUs). Tables: `p17tables.py fix3.jsonl X.jsonl`. R3 comparison: `p16-run/r3cmp.py`.
 - Official 15-site check: backend on a DB copy, compare with `p16-run/head.score.txt`.
+- **All run / score / gate scripts are in git under [`harness-tools/`](../../harness-tools/README.md)** since 2026-11-29 (paths from `URBANOS_DATA`, `URBANOS_RUNS` (default `../urbanos-runs`, original run-folder layout), `URBANOS_LOCK` instead of `flock heavy.lock`). The `p16-run/...`, `p17-run/...` script names quoted in this file and the phase docs map to `harness-tools/{validation,citywide,ops}/` (table in its README); e.g. `p17-run/all_run.sh` → `harness-tools/citywide/all_run.sh`, adopted run `harness-tools/citywide/mzg.sh`, adoption test `harness-tools/citywide/adopt.py`, gates `harness-tools/ops/gates.sh`.
 
 ## 5. Results so far (honest)
 City-wide harness, 41 areas × 4 hours (09/14/19/23) = 164 area-hours:
@@ -94,4 +95,4 @@ Next honest steps: measured counts/speeds on the D2/D1 roads (RTI/PMC), then re-
 - **How every dataset was sourced, estimated or synthesised** (tiers, labels, source policy, exact build commands, adoption rules, regeneration order, gaps): `docs/urbanos/DATA_SOURCING_AND_SYNTHETIC_DATA.md`. Note: `synthetic/demand-v3` (asset `pune_synthetic_demand_v4`, built 2026-11-27 19:27) is not in the 2026-11-27 zip, and the build scripts live only in `urbanos-data/`, not in git.
 - `urbanos-data/estimated/` (traffic-v1, validation-v1) and `urbanos-data/synthetic/` (landuse-v1, demand-v1) are in the zip. `raw/` (3.2 GB) and `derived/` (2.9 GB) are NOT — re-create with the import scripts in DEVELOPER_HANDBOOK.md.
 - Sandbox had 2 CPUs / 8 GB: one heavy job at a time (`flock heavy.lock`). On a PC you can run chunks in parallel.
-- Run dirs in the old sandbox (not in zip): p16-run, p17-run (jsonl results), urbanos/shots/p10–p17.
+- Run dirs in the old sandbox (not in zip): p16-run, p17-run (jsonl results), urbanos/shots/p10–p17. Their scripts (not their outputs) are in `harness-tools/`.

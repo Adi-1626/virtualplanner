@@ -332,6 +332,8 @@ those are not recorded here.
 
 ## 8. Reproducing
 
+> **Scripts in git (2026-11-29):** `run_p13.sh`, `build_chunks.sh` (→ `build_chunks_p13.sh`), `show.py` (→ `show_p13.py`), `run_val.sh`, `gen_record.py`, `score_p10.py` and the p14-final `p13rescore.sh` / `p13_record_patch.py` (in `harness-tools/validation/`; `dircheck.py` / `parcheck.py` are in `data-pipeline/estimated/validation-v1/scripts/checks/`) are now in [`harness-tools/`](../../harness-tools/README.md) with paths from `URBANOS_DATA` / `URBANOS_RUNS` / `URBANOS_LOCK` (the `/workspace/work/...` paths and `flock /workspace/work/heavy.lock` below are the original sandbox form).
+
 Everything runs from `/workspace/work/p13-run` (outside the repo) against the backend on port 8413 (`start_backend.sh`;
 `backend/twincity.db` is only read). Heavy steps take `flock /workspace/work/heavy.lock` (2 CPUs / 8 GB shared).
 

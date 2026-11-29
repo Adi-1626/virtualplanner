@@ -40,6 +40,8 @@ Label `synthetic`; official and estimated data untouched.
 
 ## 3. Hold-out and official checks (RULE_p19.md)
 
+> **Scripts in git (2026-11-29):** `RULE_p19.md` (`harness-tools/rules/`), `officialv4.sh` (→ `SYNDIR=... harness-tools/validation/official.sh officialv4`), `classify3.py`, `supplyscan.mjs`, `owscan.mjs`, `lanecheck.mjs`, `pscore.py`, `merge.mjs`, and the adopted `mzg` run (`harness-tools/citywide/mzg.sh`) are now in [`harness-tools/`](../../harness-tools/README.md) with paths from `URBANOS_DATA` / `URBANOS_RUNS` / `URBANOS_LOCK` (the `/workspace/work/...` paths and `flock /workspace/work/heavy.lock` below are the original sandbox form).
+
 Project check (validation-v1, 50/50 split seed 13, recorded set p16-K0_S10gb1k4_fix, 60 iterations, p14 supply), both
 demands on the same wt-p19 HEAD:
 

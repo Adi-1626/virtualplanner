@@ -130,6 +130,8 @@ micro-only, so C1+H has C1's D1 = 34 by construction (confirmed by `gh`: H leave
 
 ## 5. Outcome
 
+> **Scripts in git (2026-11-29):** `RULE_p20.md` (`harness-tools/rules/`), `all_run.sh`, `adopt.py`, `newfail.py`, `classify2.py`, `classify3.py` and `gates.sh` (`harness-tools/{citywide,ops}/`) are now in [`harness-tools/`](../../harness-tools/README.md) with paths from `URBANOS_DATA` / `URBANOS_RUNS` / `URBANOS_LOCK` (the `/workspace/work/...` paths and `flock /workspace/work/heavy.lock` below are the original sandbox form).
+
 | Candidate | Pass | D1 | D2 | D3 | M1 | M2 | N2 | R3 | Verdict |
 |---|---|---|---|---|---|---|---|---|---|
 | `mzg` reference | 51 | 33 | 80 | 0 | 20 | 37 | 4 | 56 | stays adopted |

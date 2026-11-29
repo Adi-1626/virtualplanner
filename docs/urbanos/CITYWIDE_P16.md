@@ -119,6 +119,8 @@ Band table = number of areas failing that band at that hour.
 
 ## 6. Candidates and the selection rule
 
+> **Scripts in git (2026-11-29):** `RULE_p16.md` (`harness-tools/rules/`), `choose.py`, `eval.sh`, `build.sh`, `r3cmp.py`, `gen_record_p16.py` (`harness-tools/citywide/`) and `cal.sh`, `merge.mjs` (`harness-tools/validation/`) are now in [`harness-tools/`](../../harness-tools/README.md) with paths from `URBANOS_DATA` / `URBANOS_RUNS` / `URBANOS_LOCK` (the `/workspace/work/...` paths and `flock /workspace/work/heavy.lock` below are the original sandbox form).
+
 Rule pre-registered in `/workspace/work/p16-run/RULE_p16.md` before any screen ran: J (calibration-only project-check loss,
 15 Frank-Wolfe iterations) must be within 0.04 of the incumbent's; among those the highest H (static-band harness passes,
 41 x 4); ties by lower J; the incumbent stays unless a candidate beats its H. The hold-out is not used to choose.

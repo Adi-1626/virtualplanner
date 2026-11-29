@@ -90,6 +90,8 @@ being worse on the hold-out sites."
 
 ## 7. Reproducing
 
+> **Scripts in git (2026-11-29):** `run_val.sh` (`EST=1`), `score_p10.py` and the p9 `score.py` it imports (`harness-tools/validation/`), and the backend start (`harness-tools/ops/backend.sh 8391`) are now in [`harness-tools/`](../../harness-tools/README.md) with paths from `URBANOS_DATA` / `URBANOS_RUNS` / `URBANOS_LOCK` (the `/workspace/work/...` paths and `flock /workspace/work/heavy.lock` below are the original sandbox form).
+
 Run directory `/workspace/work/p10-run` (not part of the app): `start_backend.sh` (port 8391, a copy of the project
 database in `/workspace/work/p9-run/db/`; `backend/twincity.db` never touched), `EST=1 run_val.sh <tag>` (15-site harness;
 `EST=1` sets `VAL24_ESTIMATED=1`, needed now that the flag is off), `score_p10.py <run>.area.jsonl` (both bases).

@@ -179,6 +179,8 @@ construction and was not re-run. The synthetic model default stays **OFF**.
 
 ## Tools added
 
+> **Scripts in git (2026-11-29):** `official.sh`, `dump.sh`, `classify.py`, `classify2.py`, `adopt.py`, `p17tables.py` are now in [`harness-tools/`](../../harness-tools/README.md) with paths from `URBANOS_DATA` / `URBANOS_RUNS` / `URBANOS_LOCK` (the `/workspace/work/...` paths and `flock /workspace/work/heavy.lock` below are the original sandbox form).
+
 - `src/engine/testing/P18StuckDiag.test.ts` (opt-in `P18STUCK=<dump> P18_NODE=<node>`): control at a node, signal state of
   every approach over one cycle, and a trace of each grant request / refusal of the longest-waiting front vehicle.
 - Harness: `P16_MICRO_DUMP` dumps (`p18-run/dump.sh`), `P18_WHY` R3 split, `P18_*` switches (unset = code defaults).

@@ -103,6 +103,8 @@ nearest-node measure (`p16-run/r3cmp.py`) the pass counts are 37 → 52 → 52 (
 
 ## 5. Adoption
 
+> **Scripts in git (2026-11-29):** `all_run.sh`, `p17tables.py`, `official.sh` and `r3cmp.py` are now in [`harness-tools/`](../../harness-tools/README.md) with paths from `URBANOS_DATA` / `URBANOS_RUNS` / `URBANOS_LOCK` (the `p17-run/...` names below are the original sandbox form).
+
 **Which branch.** D1 / D2 / D3 are static-assignment bands, so the micro-simulation options cannot move them. The new D1
 failures (p16_04 bridge, p16_09 and p16_10 old city, all at 14:00) are absent from the access rows (`access.jsonl`) and
 from fixes 1-3 (`oldcity_all.jsonl`); the partial fixes 1-4 run (`oldcity_all4.c1-c5`) has p16_04 and p16_09 D1 failing
