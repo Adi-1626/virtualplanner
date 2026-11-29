@@ -7,6 +7,8 @@ import {
 } from '../../components/RoadAnalysisPieces';
 import { explainedDirection, causeLine } from '../../components/roadAnalysisView';
 import { improvementsFor } from '../simulation/improvements';
+import { stopLineWords } from '../simulation/stopLineWords';
+import { laneInsights } from '../simulation/ScenarioComparison';
 import { Disclosure } from '../../components/ui/viz';
 
 /** A Sangamwadi-like result: two directions, some delay eastbound, overloaded neighbourhood. */
@@ -196,6 +198,42 @@ describe('road analysis panel pieces', () => {
     const none = improvementsFor(result({ directions: [{ ...limited, paths: [] }, dir({})], status: 'severe', cause: { kind: 'insufficient', text: 't', chain: null } }), ['osm_1'], null).find(x => x.title === 'Give its approach more green time');
     expect(none).toBeDefined();
     expect(none?.action).toBeUndefined();
+  });
+  it('"more green time" opens the stop line that limits the direction, not the end of its drawn geometry (P12 test #2: Bharati Hospital junction, run without a signal)', () => {
+    const paths: [number, number, number][][] = [[[73.86, 18.53, 0], [73.861, 18.531, 0]], [[73.861, 18.531, 0], [73.862, 18.532, 0]]];
+    const cause = { kind: 'insufficient' as const, text: 't', chain: null };
+    const find = (d: DirectionFlow, title = 'Give its approach more green time') => improvementsFor(result({ directions: [d, dir({})], status: 'severe', cause }), ['osm_1'], null).find(x => x.title === title);
+    // The run's signal at the direction's end: there, even though the geometry ends 120 m further on
+    const run = find(dir({ label: 'northbound', vc: 1.05, capacityBasis: 'signal', stopLinePcu: 1500, capacityPcu: 1500, paths, stopLine: { kind: 'signal', at: [73.8605, 18.5305], source: 'run' } }));
+    expect(run?.action).toEqual({ label: 'Open the junction in Design', roadIds: ['osm_1'], at: [73.8605, 18.5305, 0], junction: true });
+    expect(run?.evidence).toContain('what the signal at its end passes');
+    // The assignment's tightest signal part-way along: there, and the words say "on its way"
+    const mid = find(dir({ label: 'northbound', vc: 1.05, capacityBasis: 'signal', stopLinePcu: 1500, capacityPcu: 1500, paths, stopLine: { kind: 'signal', at: [73.8607, 18.5307], source: 'assignment' } }));
+    expect(mid?.action?.at).toEqual([73.8607, 18.5307, 0]);
+    expect(mid?.evidence).toContain('the signal part-way along it (assumed green split)');
+    // A roundabout entry is not a green time; a signalised crossing has no junction to open
+    const rb = find(dir({ vc: 1.2, capacityBasis: 'signal', stopLinePcu: 900, capacityPcu: 900, paths, stopLine: { kind: 'roundabout', at: [73.861, 18.531], source: 'assignment' } }), 'Give its roundabout entry more room');
+    expect(rb?.action).toMatchObject({ at: [73.861, 18.531, 0], junction: true });
+    const cx = find(dir({ vc: 1.2, capacityBasis: 'signal', stopLinePcu: 900, capacityPcu: 900, paths, stopLine: { kind: 'crossing', at: [73.8612, 18.5312], source: 'assignment' } }), 'Give the crossing on it a shorter cycle');
+    expect(cx?.action).toEqual({ label: 'Select the road in Design', roadIds: ['osm_1'], at: [73.8612, 18.5312, 0] });
+    // Known to have no located stop line: no action rather than the wrong junction
+    const none = find(dir({ vc: 1.2, capacityBasis: 'signal', stopLinePcu: 900, capacityPcu: 900, paths, stopLine: null }));
+    expect(none).toBeDefined();
+    expect(none?.action).toBeUndefined();
+  });
+  it('stop line words say where the limiting stop line stands and whose timing it is (P12 S3: an assignment stop line mid-carriageway read "the signal at its end")', () => {
+    const paths: [number, number, number][][] = [[[73.8354, 18.4935, 0], [73.8436, 18.4997, 0]]];
+    expect(stopLineWords({ paths, stopLine: { kind: 'signal', at: [73.82759, 18.48326], source: 'run' } })).toBe('the signal at its end');
+    expect(stopLineWords({ paths, stopLine: { kind: 'signal', at: [73.8436, 18.4997], source: 'assignment' } })).toBe('the signal at its end (assumed green split)');
+    expect(stopLineWords({ paths, stopLine: { kind: 'signal', at: [73.83817, 18.49592], source: 'assignment' } })).toBe('the signal part-way along it (assumed green split)');
+    expect(stopLineWords({ paths, stopLine: { kind: 'roundabout', at: [73.83817, 18.49592], source: 'assignment' } })).toBe('the roundabout entry part-way along it');
+    expect(stopLineWords({ paths, stopLine: { kind: 'crossing', at: [73.83817, 18.49592], source: 'assignment' } })).toBe('the signalised crossing on it (assumed green split)');
+    // Results saved before stopLine existed keep the old words
+    expect(stopLineWords({ paths })).toBe('the signal at its end');
+    const before = [dir({ label: 'towards the north-east', midblockPcu: 3857, capacityBasis: 'signal', stopLinePcu: 2499, roadIds: ['osm_1157871403'], bearingDeg: 45, lanesRange: [3, 3] })];
+    const after = [dir({ label: 'towards the north-east', midblockPcu: 5143, capacityBasis: 'signal', stopLinePcu: 3332, roadIds: ['osm_1157871403'], bearingDeg: 45, lanesRange: [4, 4], paths, stopLine: { kind: 'signal', at: [73.83817, 18.49592], source: 'assignment' } })];
+    const ins = laneInsights(before, after, { before: new Map([['osm_1157871403', { laneCount: 3, coordinates: [] } as never]]), after: new Map([['osm_1157871403', { laneCount: 4, coordinates: [] } as never]]) }, []);
+    expect(ins[0].text).toContain('The signal part-way along it (assumed green split) passes 3,332 PCU/h at the stop line and limits it more than the road does.');
   });
   it('a flowing road whose routed traffic mostly did not get through is not "No pressing problem" (browser workflow 2026-11-09, Sangamwadi: 886 of 1,954 veh/h)', () => {
     const flowing = { status: 'flowing' as const, statusBySeed: ['flowing', 'flowing', 'flowing'] as RoadAnalysisResult['statusBySeed'], cause: { kind: 'mixed' as const, text: 't', chain: null }, headline: 'Eastbound traffic moves freely: 45 km/h against a free-flow 50 km/h (level of service A).' };

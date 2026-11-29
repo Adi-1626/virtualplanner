@@ -33,6 +33,10 @@ import { DataCatalogueOverlay } from '../components/data/DataCatalogueView';
 import { ErrorNotice } from '../components/ui/ErrorNotice';
 import { userErrorText, type ErrorContext } from '../lib/errorCatalogue';
 import { ERROR_TOAST_EVENT, type ErrorToastDetail } from '../lib/errorToast';
+import { RoundTripBar } from '../components/simulate/RoundTripBar';
+import { MapLegend } from '../components/MapLegend';
+import { MapSymbolTooltip } from '../components/MapSymbolTooltip';
+import { roundTrip } from './roundTrip';
 
 // 'notice': a failed request, shown neutrally with its reference (components/ui/ErrorNotice.tsx, lib/errorCatalogue.ts)
 type Toast = { message: string; type: 'success' | 'error' | 'info' | 'notice'; error?: unknown; context?: ErrorContext; retry?: () => void };
@@ -94,6 +98,9 @@ export const AppShell: React.FC<{ trust?: React.ReactNode }> = ({ trust }) => {
     window.addEventListener(ERROR_TOAST_EVENT, onErrorToast);
     return () => { if (timeoutId) clearTimeout(timeoutId); delete (window as any).showToast; window.removeEventListener(ERROR_TOAST_EVENT, onErrorToast); };
   }, []);
+
+  // The Simulate round trip (docs/urbanos/SIM_FLOW_P12.md): made at start so a test open before a reload comes back
+  useEffect(() => { roundTrip(); }, []);
 
   // Viewport class (phone / tablet / laptop / desktop)
   useEffect(() => {
@@ -194,6 +201,9 @@ export const AppShell: React.FC<{ trust?: React.ReactNode }> = ({ trust }) => {
       <main className="uos-stage" aria-label="Map">
         <div className="uos-map"><Viewport3D /></div>
         {mode === 'simulate' && <SimulationHud />}
+        {workspace !== 'simulate' && <RoundTripBar />}
+        <MapLegend />
+        <MapSymbolTooltip />
         <DataCatalogueOverlay />
         <div className="uos-compass"><MapCompass /></div>
         {!showContext && (

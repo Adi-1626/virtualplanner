@@ -3,6 +3,8 @@ import { TUNED_SUPPLY, TUNED_SUPPLY_DEFAULT_ON } from '../calibration/tunedSuppl
 import type { SupplyParams } from './supplyParams';
 import { SUPPLY_MODEL_DEFAULT, type SupplyModel } from './supplyConfig';
 import type { BuildingPoint } from './indianSupply';
+import { mapLegend } from '../rendering/mapLegend';
+import { studyLegend, liveLegend, overlayLegend, directionsLegend, COMPARISON_COLORS, CAUSE_COLORS, BOTTLENECK_COLOR } from './simLegend';
 import {
   StudyAreaExplorer,
   clampRangeM,
@@ -561,6 +563,8 @@ export class SimulationMode {
     loadCorrections: (() => Promise<unknown>) | null = () => apiGet<unknown>(`/api/network-corrections/${DEFAULT_CORRECTION_LAYER}`),
     loadScreenlines: (() => Promise<ScreenlineFile>) | null = () => fetchScreenlines()) {
     this.loadCounts = loadCounts;
+    // Hover / tap on a study-area stretch: which road it is and what its colour means now (MapSymbolTooltip)
+    mapLegend.setResolver('sim-stretch', picked => this.describeStretch(picked));
     loadScreenlines?.().then(screenlines => this.setState({ screenlines })).catch(() => { /* no counts: the check is not shown */ });
     // Calibrated window edge flows: areas inside the window take their edge flows from it once loaded; until then, and
     // without the file, the class-typical flows per lane apply (state.edgeFlows says which)
@@ -627,7 +631,53 @@ export class SimulationMode {
   private setState(patch: Partial<SimulationModeState>) {
     this.state = { ...this.state, ...patch };
     this.syncArrows();
+    this.publishLegend();
     this.listeners.forEach(cb => cb());
+  }
+
+  /** What a picked study-area stretch is (its id is the stretch key), for the map tooltip; null for anything else. */
+  private stretchNames: { area: StudyArea; byKey: Map<string, string> } | null = null;
+  private describeStretch(picked: unknown): { title: string; text: string } | null {
+    const id = (picked as { id?: unknown } | undefined)?.id;
+    const area = this.state.area;
+    if (!this.state.active || !area || typeof id !== 'string') return null;
+    if (this.stretchNames?.area !== area) {
+      const names = new Map(this.getRoads().map(r => [r.id, r.name || 'Unnamed road']));
+      this.stretchNames = { area, byKey: new Map(area.segments.map(sg => [sg.key, names.get(sg.roadId) ?? 'Unnamed road'])) };
+    }
+    const name = this.stretchNames.byKey.get(id);
+    if (!name) return null;
+    const out = this.state.analysis.output?.result, ov = this.state.overlay;
+    let text = 'A road in the study area. Its traffic is routed and simulated with the rest of the area.';
+    if (ov === 'area-vc' && out) { const vc = out.areaVc.get(id); text = vc === undefined ? 'No traffic routed over it.' : `Routed traffic is ${Math.round(vc * 100)}% of its capacity (modelled).`; }
+    else if (ov === 'comparison' && this.state.comparison.result) { const d = this.state.comparison.result.segmentChange.get(id); text = d === undefined || Math.abs(d) < 0.05 ? 'Little or no change in load with the proposal (modelled).' : `Load ${d < 0 ? 'falls' : 'rises'} by ${Math.round(Math.abs(d) * 100)} points of capacity with the proposal (modelled).`; }
+    else if (ov === 'select-link' && out) { const v = out.selectLinkVph.get(id); text = v ? `About ${Math.round(v).toLocaleString()} veh/h of the studied road's traffic uses it (routed, modelled).` : 'None of the studied road\'s traffic uses it.'; }
+    return { title: name, text };
+  }
+
+  /** Inputs of the map key last published (it is rebuilt only when one of them changes). */
+  private legendKey: unknown[] = [];
+  /**
+   * The map key of what Simulate draws now (docs/urbanos/SIM_FLOW_P12.md §8): the study area's markers, the live view,
+   * the overlay on show, the studied road's directions. Cleared when Simulate closes or the road is dropped.
+   */
+  private publishLegend() {
+    const st = this.state;
+    const live = st.traffic.status === 'running' || st.traffic.status === 'paused';
+    const shownOverlay = st.analysis.output ? st.overlay : 'none';
+    const key = [st.active, st.area, live, shownOverlay, this.arrowDirections, st.comparison.result, st.analysis.output];
+    if (key.length === this.legendKey.length && key.every((k, i) => k === this.legendKey[i])) return;
+    this.legendKey = key;
+    const on = st.active && !!st.area;
+    mapLegend.set('sim-study', on ? studyLegend(st.area!, { live, overlay: shownOverlay }) : null);
+    mapLegend.set('sim-live', on && live ? liveLegend({ signals: !!this.signalPoints?.length }) : null);
+    const out = st.analysis.output?.result;
+    const overlay = on && !(shownOverlay === 'comparison' && !st.comparison.result) ? overlayLegend(shownOverlay, {
+      hasRootMarker: !!out?.cause.chain?.root, bottlenecks: out?.areaBottlenecks.length ?? 0, newBottlenecks: st.comparison.result?.newBottlenecks.length ?? 0,
+    }) : null;
+    mapLegend.set('sim-overlay', on ? overlay : null);
+    const dirs = this.arrowDirections as { label: string }[] | null;
+    mapLegend.set('sim-directions', on && dirs?.length ? directionsLegend(dirs.map(d => d.label)) : null);
   }
 
   /**
@@ -858,7 +908,13 @@ export class SimulationMode {
     // Editing the network after saving the baseline is the intended step: only a comparison already on show (or
     // running) is out of date. "Run the comparison again" before any comparison had run read as an error.
     const c = this.state.comparison;
+    // A comparison on show is parked with the network it tested: an undo back to that network (Cancel → "Undo them and
+    // return" in the round trip) brings it back instead of reading "the network changed" (P12 browser test)
+    const park = c.result && c.current && c.baseline && !c.running
+      ? { networkKey: c.current.networkKey, scenarioId: c.current.scenarioId, studyKey: this.studyKey(), baseline: c.baseline, current: c.current, result: c.result, staleReason: c.staleReason }
+      : this.parkedComparison;
     this.invalidateComparison(c.result || c.running ? 'The network changed since this comparison. Press Compare to test the proposal as it is now.' : null);
+    this.parkedComparison = park;
     this.revision++;
     if (!this.state.active || this.state.seedRoadIds.length === 0) return;
     this.cancelPendingRecompute();
@@ -866,6 +922,61 @@ export class SimulationMode {
       this.recomputeTimer = null;
       this.recompute(false, false);
     }, NETWORK_CHANGE_DEBOUNCE_MS);
+  }
+
+  /**
+   * Studies these roads again with this range and direction (the round trip back from Design after a page reload, when
+   * the study itself was not kept): the same as picking them on the map, without moving the camera away from them.
+   */
+  public restoreStudy(o: { seedRoadIds: readonly string[]; rangeMeters: number; direction: StudyDirection }) {
+    const same = seedKeyOf(o.seedRoadIds) === seedKeyOf(this.state.seedRoadIds) && clampRangeM(o.rangeMeters) === this.state.rangeMeters && o.direction === this.state.direction;
+    if (same && this.state.area) return;
+    if (seedKeyOf(o.seedRoadIds) !== seedKeyOf(this.state.seedRoadIds)) {
+      this.invalidateComparison(STUDY_CHANGED.roads);
+      this.cancelTimeline(true);
+      this.stopTraffic();
+      this.setOverlay('none');
+      this.forgetOsmResult();
+    }
+    this.setState({ seedRoadIds: [...o.seedRoadIds], rangeMeters: clampRangeM(o.rangeMeters), direction: o.direction });
+    this.recompute(true, true);
+  }
+
+  /**
+   * Settles when the study area is mapped from the current roads and nothing it needs is still loading (the area's
+   * OSM roads, its mapped signals, a pending re-map after an edit, a baseline being restored from the browser).
+   * False when Simulate is closed, the area could not be mapped, or it takes longer than `timeoutMs`.
+   */
+  public async whenSettled(timeoutMs = 180_000): Promise<boolean> {
+    const t0 = Date.now();
+    for (;;) {
+      if (!this.state.active) return false;
+      this.flushPendingRecompute();
+      const busy = !!this.osmLoad || !!this.signalLoad || !!this.recomputeTimer;
+      if (!busy) {
+        if (!this.state.area) return false;
+        const restoring = this.baselineRestore;
+        if (restoring) await restoring.catch(() => false);
+        if (!this.osmLoad && !this.signalLoad && !this.recomputeTimer && this.baselineRestore === restoring) return !!this.state.area;
+      }
+      if (Date.now() - t0 > timeoutMs) return false;
+      await new Promise(r => setTimeout(r, 200));
+    }
+  }
+
+  /** The network key of the roads the active scenario shows now (what a run on them would record). */
+  public networkKeyNow(): string { return this.currentNetworkKey(); }
+
+  /** The saved baseline as the round trip needs it: its network and scenario, and whether it is for the study on show. */
+  public baselineInfo(): { networkKey: string; scenarioId: string; forThisStudy: boolean } | null {
+    const b = this.state.comparison.baseline;
+    return b ? { networkKey: b.networkKey, scenarioId: b.scenarioId, forThisStudy: this.baselineStudyKey === this.studyKey() && !!this.baselinePlan } : null;
+  }
+
+  /** Camera on these roads (as they are in the active scenario), the way a picked road is framed. */
+  public flyToRoads(ids: readonly string[]) {
+    const want = new Set(ids);
+    this.visualizer.flyToRoad(this.getRoads().filter(r => want.has(r.id)).flatMap(r => r.coordinates));
   }
 
   public fitView() {
@@ -928,6 +1039,8 @@ export class SimulationMode {
       if (c.baseline && c.staleReason && STUDY_REASONS.has(c.staleReason) && this.baselineStudyKey === this.studyKey()) this.setState({ comparison: { ...c, staleReason: null } });
       // A baseline saved for this study before a page reload comes back
       this.maybeRestoreBaseline();
+      // A comparison cleared by an edit that was then undone comes back
+      this.maybeRestoreParkedComparison();
       // A kept result for another network or demand stays on show until its re-run lands: say so.
       // An undo back to the shown result's network (before its re-run landed) makes it current again: clear the flag.
       const shown = this.state.analysis, key = this.analysisKey();
@@ -1318,7 +1431,24 @@ export class SimulationMode {
     return demandContextKey(this.getContext());
   }
 
+  /** The comparison a network edit cleared, with the network it tested (see networkChanged). Any other invalidation drops it. */
+  private parkedComparison: { networkKey: string; scenarioId: string; studyKey: string; baseline: TrafficRunSnapshot; current: TrafficRunSnapshot; result: ComparisonResult; staleReason: string | null } | null = null;
+
+  /**
+   * Brings back the comparison a network edit cleared once the network is again the one it tested (same proposal, same
+   * study, same baseline, nothing running): its result is still exact, the runs are deterministic.
+   */
+  private maybeRestoreParkedComparison() {
+    const p = this.parkedComparison, c = this.state.comparison;
+    if (!p || c.result || c.running) return;
+    if (c.baseline !== p.baseline || this.studyKey() !== p.studyKey || (this.getContext().scenarioId ?? 'current') !== p.scenarioId) return;
+    if (this.currentNetworkKey() !== p.networkKey) return;
+    this.parkedComparison = null;
+    this.setState({ comparison: { ...c, current: p.current, result: p.result, staleReason: p.staleReason, progress: 1 } });
+  }
+
   private invalidateComparison(reason: string | null) {
+    this.parkedComparison = null;
     this.invalidateCalibration(reason ?? 'The network changed. Measure again.');
     this.comparisonGeneration++;
     if (!this.state.comparison.baseline && !this.state.comparison.running) return;
@@ -1675,22 +1805,25 @@ export class SimulationMode {
     if (kind === 'select-link') { this.visualizer.showOverlay(null); this.visualizer.showSelectLink(out.selectLinkVph); return; }
     if (kind === 'area-vc') {
       this.visualizer.showOverlay(key => { const vc = out.areaVc.get(key); return vc === undefined ? null : { css: vcColour(vc), alpha: vc < 0.3 ? 0.35 : 0.9 }; },
-        out.areaBottlenecks.slice(0, 5).map((b, i) => ({ coordinates: b.coordinates, label: `${i + 1}. ${b.roadName} ${vcText(b.vc)}`, css: '#f43f5e' })));
+        out.areaBottlenecks.slice(0, 5).map((b, i) => ({ coordinates: b.coordinates, label: `${i + 1}. ${b.roadName} ${vcText(b.vc)}`, css: BOTTLENECK_COLOR,
+          tip: { title: `Bottleneck ${i + 1}: ${b.roadName}`, text: `Routed traffic is ${vcText(b.vc)} of its capacity; ranked by the extra vehicle-hours it causes (modelled).` } })));
       return;
     }
     if (kind === 'cause') {
       const chain = out.cause.chain;
       const keys = new Set(chain?.segmentKeys ?? []), section = new Set(out.section.segmentKeys);
-      this.visualizer.showOverlay(key => section.has(key) ? { css: '#67e8f9', alpha: 1 } : keys.has(key) ? { css: '#f43f5e', alpha: 1 } : null,
-        chain?.root ? [{ coordinates: [chain.root.coordinates[0], chain.root.coordinates[1], 0], label: `Queue starts here: ${chain.root.label}`, css: '#f43f5e' }] : []);
+      this.visualizer.showOverlay(key => section.has(key) ? { css: CAUSE_COLORS.section, alpha: 1 } : keys.has(key) ? { css: CAUSE_COLORS.queue, alpha: 1 } : null,
+        chain?.root ? [{ coordinates: [chain.root.coordinates[0], chain.root.coordinates[1], 0], label: `Queue starts here: ${chain.root.label}`, css: CAUSE_COLORS.queue,
+          tip: { title: `Queue starts here: ${chain.root.label}`, text: 'The junction holding the first vehicle of the queue that delays the studied road (traced in the simulation, modelled).' } }] : []);
       return;
     }
     if (kind === 'comparison') {
       const c = this.state.comparison.result;
       if (!c) { this.visualizer.showOverlay(null); return; }
       const change = c.segmentChange;
-      this.visualizer.showOverlay(key => { const d = change.get(key); if (d === undefined || Math.abs(d) < 0.05) return null; return { css: d < 0 ? '#34d399' : '#f43f5e', alpha: Math.min(1, 0.4 + Math.abs(d)) }; },
-        [...c.newBottlenecks.map(b => ({ coordinates: b.coordinates, label: `New bottleneck: ${b.roadName}`, css: '#f43f5e' }))]);
+      this.visualizer.showOverlay(key => { const d = change.get(key); if (d === undefined || Math.abs(d) < 0.05) return null; return { css: d < 0 ? COMPARISON_COLORS.better : COMPARISON_COLORS.worse, alpha: Math.min(1, 0.4 + Math.abs(d)) }; },
+        [...c.newBottlenecks.map(b => ({ coordinates: b.coordinates, label: `New bottleneck: ${b.roadName}`, css: BOTTLENECK_COLOR,
+          tip: { title: `New bottleneck: ${b.roadName}`, text: 'Over capacity in the proposal and not in the existing city (modelled).' } }))]);
     }
   }
 
