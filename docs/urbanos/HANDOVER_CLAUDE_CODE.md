@@ -91,6 +91,7 @@ Next honest steps: measured counts/speeds on the D2/D1 roads (RTI/PMC), then re-
 7. Optional official IRC copies; gated data logins (Bhuvan, GSI, data.gov.in, Copernicus); real Cesium ion token.
 
 ## 8. Data and environment notes
+- **How every dataset was sourced, estimated or synthesised** (tiers, labels, source policy, exact build commands, adoption rules, regeneration order, gaps): `docs/urbanos/DATA_SOURCING_AND_SYNTHETIC_DATA.md`. Note: `synthetic/demand-v3` (asset `pune_synthetic_demand_v4`, built 2026-11-27 19:27) is not in the 2026-11-27 zip, and the build scripts live only in `urbanos-data/`, not in git.
 - `urbanos-data/estimated/` (traffic-v1, validation-v1) and `urbanos-data/synthetic/` (landuse-v1, demand-v1) are in the zip. `raw/` (3.2 GB) and `derived/` (2.9 GB) are NOT — re-create with the import scripts in DEVELOPER_HANDBOOK.md.
 - Sandbox had 2 CPUs / 8 GB: one heavy job at a time (`flock heavy.lock`). On a PC you can run chunks in parallel.
 - Run dirs in the old sandbox (not in zip): p16-run, p17-run (jsonl results), urbanos/shots/p10–p17.
