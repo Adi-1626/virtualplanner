@@ -302,17 +302,19 @@ export function buildAssignmentNetwork(area: StudyArea, roads: ReadonlyMap<strin
     const rb = rbAt.get(e.toNodeId);
     if (rb && !rbAt.has(e.fromNodeId)) {
       const perLane = entryCapacityPcu(rb.icdM, rb.qcPcu);
-      const rbPcu = perLane != null ? perLane * Math.max(1, Math.min(lanes, rb.entryLanes)) : null;
-      if (rbPcu !== null && rbPcu < (stopLinePcu ?? Infinity)) { stopLinePcu = rbPcu; stopLine = { kind: 'roundabout', at: endAt() }; }
+      // p12: note where the stop line stands when the roundabout entry is the tightest (main's line below unchanged)
+      if (perLane != null && perLane * Math.max(1, Math.min(lanes, rb.entryLanes)) < (stopLinePcu ?? Infinity)) stopLine = { kind: 'roundabout', at: endAt() };
+      if (perLane != null) stopLinePcu = Math.min(stopLinePcu ?? Infinity, perLane * Math.max(1, Math.min(lanes, rb.entryLanes)));
     }
     // Signalised mid-block crossings on this road (streetDesign/crossings.ts): a two-phase signal where the link passes the crossing
     const mid = (road as { streetEffects?: { midblockSignals?: { point: [number, number]; gC: number; cycleS: number }[] } } | undefined)?.streetEffects?.midblockSignals;
     let midStop: number | null = null;
     if (mid?.length) for (const m of mid) {
       if (!e.coordinates.some((c, i) => i > 0 && pointSegM(m.point, e.coordinates[i - 1], c) < MIDBLOCK_MATCH_M)) continue;
-      const xPcu = indoHcmSaturationFlow(lanes * LANE_WIDTH_M) * m.gC * satPcu;
-      midStop = Math.min(midStop ?? Infinity, xPcu);
-      if (xPcu < (stopLinePcu ?? Infinity)) { stopLinePcu = xPcu; stopLine = { kind: 'crossing', at: [m.point[0], m.point[1]] }; }
+      // p12: note where the stop line stands when this crossing is the tightest (main's two lines below unchanged)
+      if (indoHcmSaturationFlow(lanes * LANE_WIDTH_M) * m.gC * satPcu < (stopLinePcu ?? Infinity)) stopLine = { kind: 'crossing', at: [m.point[0], m.point[1]] };
+      midStop = Math.min(midStop ?? Infinity, indoHcmSaturationFlow(lanes * LANE_WIDTH_M) * m.gC * satPcu);
+      stopLinePcu = Math.min(stopLinePcu ?? Infinity, indoHcmSaturationFlow(lanes * LANE_WIDTH_M) * m.gC * satPcu);
       gC = Math.min(gC ?? 1, m.gC);
       sigDelay += m.cycleS * (1 - m.gC) ** 2 / 2;
     }
@@ -320,7 +322,8 @@ export function buildAssignmentNetwork(area: StudyArea, roads: ReadonlyMap<strin
     // p17: the junction signal's part is re-timed in the assignment (retimeSignals); keep the link without it
     const signalApproach = timedApproach > 0 ? { satPcu: timedApproach, t0NoSignal: t0 - junctionSig, stopNoSignal: midStop } : undefined;
     return { index, id: e.id, segmentKey: segKey(e.id), roadId: e.roadId, from: idx(e.fromNodeId), to: idx(e.toNodeId), lengthM: e.length, lanes,
-      t0, freeSpeedKmh: speed, midblockPcu, stopLinePcu, stopLine, gC, capacityPcu: Math.min(midblockPcu, stopLinePcu ?? Infinity), restricted: isAccessRestricted(road),
+      t0, freeSpeedKmh: speed, midblockPcu, stopLinePcu, gC, capacityPcu: Math.min(midblockPcu, stopLinePcu ?? Infinity), restricted: isAccessRestricted(road),
+      stopLine,
       ...(signalApproach ? { signalApproach } : {}),
       ...(sup ? { friction: sup.friction, carFfsKmh: sup.carFfsKmh } : {}) };
   });

@@ -85,7 +85,7 @@ export const RoundTripBar: React.FC = () => {
           </div>
         </div>
       )}
-      {trip.status && trip.status.tone !== 'good' && <p className={`text-[11px] ${trip.status.tone === 'bad' ? 'text-rose-300' : 'text-amber-200'}`} role="status" data-testid="roundtrip-bar-status">{trip.status.text}</p>}
+      {trip.status && trip.status.tone !== 'good' && <p className={`text-[11px] ${trip.status.tone === 'bad' ? 'text-slate-200' : 'text-amber-200'}`} role="status" data-testid="roundtrip-bar-status">{trip.status.text}</p>}
     </section>
   );
 };
@@ -109,7 +109,7 @@ export const RoundTripPanel: React.FC<{ seedKey: string }> = ({ seedKey }) => {
   return (
     <div className="space-y-2" ref={ref} data-testid="roundtrip-panel">
       {st && (
-        <Notice tone={st.tone} icon={leg?.phase === 'retesting' ? Loader2 : st.tone === 'good' ? CheckCircle2 : st.tone === 'bad' ? AlertTriangle : Info} spin={leg?.phase === 'retesting'}
+        <Notice tone={st.tone === 'bad' ? 'info' : st.tone} icon={leg?.phase === 'retesting' ? Loader2 : st.tone === 'good' ? CheckCircle2 : st.tone === 'bad' ? AlertTriangle : Info} spin={leg?.phase === 'retesting'}
           action={<span className="flex gap-1">{st.retry && leg && <Button size="sm" onClick={() => rt.retry()}>Try again</Button>}{leg?.phase !== 'retesting' && <button aria-label="Dismiss" className="text-slate-300 hover:text-white cursor-pointer" onClick={() => rt.dismissStatus()}><X size={14} /></button>}</span>}>
           <span data-testid="roundtrip-status" data-tone={st.tone}>{st.text}</span>
         </Notice>

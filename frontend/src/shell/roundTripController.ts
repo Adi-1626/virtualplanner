@@ -1,3 +1,4 @@
+import { userErrorText } from '../lib/errorCatalogue';
 import { create } from 'zustand';
 import type { Suggestion } from '../engine/simulation/improvements';
 import type { SimulationModeState, TrafficRunSnapshot } from '../engine/simulation/SimulationMode';
@@ -218,7 +219,7 @@ export class RoundTripController {
         if (token !== this.runToken) return false;
         proposalId = p.id; createdProposal = true;
       } catch (e) {
-        this.status('bad', `A proposal could not be created (${e instanceof Error ? e.message : String(e)}). The existing city was not changed. Pick or create a proposal with the switcher at the top, then use “Make my own change”.`);
+        this.status('bad', `A proposal could not be created (${userErrorText(e instanceof Error ? e.message : String(e), 'save')}). The existing city was not changed. Pick or create a proposal with the switcher at the top, then use “Make my own change”.`);
         return false;
       }
     }
@@ -399,8 +400,8 @@ export class RoundTripController {
 
   private notSettledText() {
     const s = this.d.sim.getState();
-    if (s.error) return `The study area could not be mapped: ${s.error}`;
-    if (s.osmRoads.status === 'error') return `The roads around the study could not be loaded: ${s.osmRoads.error ?? 'the server could not be reached'}.`;
+    if (s.error) return `The study area could not be mapped: ${userErrorText(s.error, 'load')}`;
+    if (s.osmRoads.status === 'error') return `The roads around the study could not be loaded: ${userErrorText(s.osmRoads.error, 'load')}`;
     if (!s.active) return 'The re-test stopped because Simulate was closed.';
     return 'The study area did not finish loading.';
   }
@@ -440,7 +441,7 @@ export class RoundTripController {
         await this.d.deleteProposal(leg.proposalId);
         note = `Cancelled: the proposal “${leg.proposalName}” made for this test was deleted. The existing city was not changed.`;
       } catch (e) {
-        note = `Cancelled, but the proposal “${leg.proposalName}” could not be deleted (${e instanceof Error ? e.message : String(e)}); its changes stay in it. The existing city was not changed.`;
+        note = `Cancelled, but the proposal “${leg.proposalName}” could not be deleted (${userErrorText(e instanceof Error ? e.message : String(e), 'save')}); its changes stay in it. The existing city was not changed.`;
       }
     } else {
       if (this.d.scenarios.getActiveScenarioId() !== leg.proposalId) this.d.scenarios.setActiveScenario(leg.proposalId);

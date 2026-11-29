@@ -7,8 +7,10 @@ import { Disclosure } from '../../components/ui/Disclosure';
 import { useSimulationMode } from '../../hooks/useSimulationMode';
 import { useShellStore } from '../useShellStore';
 import { TrafficCountsNotice } from '../../components/data/TrafficCountsNotice';
-import { TRAFFIC_VALIDATION, RIVER_SCREENLINE_TEXT, COUNTS_ALL, COUNTS_CALIBRATION, COUNTS_HOLDOUT, COUNTS_CHECK, TRAFFIC_VALIDATION_SUMMARY } from '../../components/ui/badges/trafficValidation';
-import { bannerText, projectScoreFor, projectValidationCheck, PROJECT_CHECK, PROJECT_DATA_NOTE } from '../../components/ui/badges/projectValidation';
+import { TRAFFIC_VALIDATION, TRAFFIC_VALIDATION_SUMMARY, RIVER_SCREENLINE_TEXT, COUNTS_ALL, COUNTS_CALIBRATION, COUNTS_HOLDOUT } from '../../components/ui/badges/trafficValidation';
+import { bannerText, projectScoreFor, PROJECT_CHECK, PROJECT_DATA_NOTE } from '../../components/ui/badges/projectValidation';
+import { COUNTS_CHECK } from '../../components/ui/badges/trafficValidation';
+import { projectValidationCheck } from '../../components/ui/badges/projectValidation';
 import { ValidationCheckRow } from '../../components/ui/badges/ValidationBanner';
 import { engineInstance } from '../../engine/TwinCityEngine';
 import { demandProjectScore, syntheticDemandBannerLine } from '../../components/ui/badges/syntheticDemandCheck';
@@ -46,12 +48,12 @@ export const SimulateContext: React.FC<{ demo?: boolean }> = ({ demo: demoProp }
             <Disclosure summary="About these numbers" data-testid="about-these-numbers">
               <div className="space-y-1 text-text-2">
                 <p>{banner.headline}.</p>
+                <p data-testid="validation-banner-official">Official-count check ({TRAFFIC_VALIDATION.standard}): {TRAFFIC_VALIDATION.verdict === 'fails_validation' ? 'fails' : 'meets the criteria'}: {TRAFFIC_VALIDATION_SUMMARY}.</p>
                 {/* p12: each check as its own labelled row (official counts first; the project check follows the parameters in use) */}
                 <ul className="space-y-2" data-testid="validation-checks">
                   {(synthetic ? [COUNTS_CHECK] : [COUNTS_CHECK, projectValidationCheck(using)]).map(c => <ValidationCheckRow key={c.id} c={c} />)}
                 </ul>
                 {demandLine ? <p data-testid="validation-banner-demand">{demandLine}</p> : <p data-testid="validation-banner-project">{banner.project}</p>}
-                <p className="text-meta" data-testid="validation-banner-official">Technical summary ({TRAFFIC_VALIDATION.standard}): {TRAFFIC_VALIDATION_SUMMARY}.</p>
               </div>
             </Disclosure>
           </div>
