@@ -1,0 +1,181 @@
+{
+ "dataset": "pune_estimated_traffic_v1",
+ "label": "estimated (project-level, not for decisions)",
+ "built": "2026-11-24",
+ "allowed_by_user": "2026-11-24: project-level estimated traffic dataset from web searches + rough estimation is allowed; any public web source OK; every value labelled estimated (or measured if straight from an official table); kept apart from the official/measured datasets.",
+ "sources": [
+  {
+   "id": "dpr2021",
+   "title": "Maha-Metro Pune Metro Phase-2 DPR Part 1 (2024), UMTC primary surveys Nov-Dec 2021 (screen line, outer cordon, mid-block counts by class, peak hour)",
+   "url": "https://www.punemetrorail.org/download/DPR01.pdf",
+   "local": "$URBANOS_DATA/raw/traffic-p10/csv/dpr2021_counts_screenline_cordon_midblock_tmc.csv",
+   "used_for": "anchors (16-h / 24-h totals), class mix",
+   "label": "measured"
+  },
+  {
+   "id": "cmp2018",
+   "title": "CMP for PMC and PCMC 2018 observed screen-line / mid-block counts (as reproduced in Maha-Metro Swargate-Katraj revised DPR, 21.12.2022, Tables 30-32)",
+   "url": "https://www.punemetrorail.org/",
+   "local": "$URBANOS_DATA/raw/traffic-p10/csv/cmp2018_observed_counts_via_swargate_katraj_dpr.csv",
+   "used_for": "anchors where no 2021 count exists (16-h totals); Z-Bridge volume",
+   "label": "measured"
+  },
+  {
+   "id": "sk2022",
+   "title": "Maha-Metro Swargate-Katraj revised DPR 2022, mid-block peak-hour counts (survey date not stated)",
+   "local": "$URBANOS_DATA/raw/traffic-p10/csv/swargate_katraj_dpr2022_corridor_peak_hour_counts.csv",
+   "used_for": "Satara Road anchor (peak hour -> daily)",
+   "label": "measured"
+  },
+  {
+   "id": "cmp2024_zones",
+   "title": "CMP PMR update Oct 2024, Annexure 2.1/2.2: population and employment 2024 of 329 traffic zones",
+   "url": "https://www.punemetrorail.org/download/Updation%20of%20CMP%20for%20PMR.pdf",
+   "local": "$URBANOS_DATA/raw/traffic-p10/csv/cmp2024_zone_population_employment_2024.csv",
+   "used_for": "activity density",
+   "label": "estimate (official)"
+  },
+  {
+   "id": "cmp2024_reg",
+   "title": "CMP PMR update 2024 \u00a72.2.6: PMC fleet 62.3% two-wheelers, 24.4% cars; PCMC 59.8% / 25.9%",
+   "url": "https://www.punemetrorail.org/download/Updation%20of%20CMP%20for%20PMR.pdf",
+   "used_for": "cross-check of the 2W-heavy class mix",
+   "label": "measured (registrations)"
+  },
+  {
+   "id": "osm",
+   "title": "OpenStreetMap, Geofabrik western-zone extract 2026-11-02 (local index osm_index.db)",
+   "url": "https://download.geofabrik.de/asia/india/western-zone.html",
+   "licence": "ODbL 1.0",
+   "used_for": "road network, road type, lanes, one-way, bridges"
+  },
+  {
+   "id": "nominatim_photon",
+   "title": "OSM Nominatim and Photon (komoot) geocoders",
+   "url": "https://photon.komoot.io/",
+   "used_for": "zone points from zone names (no TAZ GIS is public)",
+   "label": "estimated locations"
+  },
+  {
+   "id": "pmc_wards_rivers",
+   "title": "PMC admin wards 2017 and river polygons (OpenCity / PMC KMZ, urbanos-data/derived)",
+   "used_for": "ward of each zone and road; river-bridge flag"
+  },
+  {
+   "id": "profile",
+   "title": "Project hourly profile pune_hourly_profile_v1 (Gunjan Chowk 2017 + Mendeley 2023 counts, TomTom 2025 fill)",
+   "local": "<repo>/backend/data/diurnal/pune_hourly_profile_v1.json",
+   "used_for": "24-h shares, 16-h -> 24-h factor 0.918, peak share"
+  },
+  {
+   "id": "drik2025",
+   "title": "Drik Vision AI, '1,000 hours of Indian CCTV' (2025-03-22): urban arterial morning peak 08:30-10:30, no distinct lunch dip",
+   "url": "https://drik.ai/blog/1000-hours-indian-cctv",
+   "used_for": "check of the AM peak timing",
+   "label": "web (blog)"
+  },
+  {
+   "id": "directional",
+   "title": "Indian CMP directional splits: Bhubaneswar collector 52:48 (IJAERD 2015); Vijayawada arterials 44/56-56/44 (VMC CMP ch.4.6)",
+   "url": "https://ijaerd.com/papers/special_papers/CE11.pdf",
+   "url2": "http://www.ourvmc.org/JNNURM/ch46.pdf",
+   "used_for": "peak inbound/outbound tilt +/-6 pp (ASSUMPTION within that range)"
+  },
+  {
+   "id": "peakshare",
+   "title": "Indian peak-hour shares 6-10% of daily (NCRPB ch.3; Jaipur metro DPR; Visakhapatnam CMP; Kochi metro)",
+   "url": "https://ncrpb.nic.in/pdf_files/Chapter%203_FNPLTr_Tr.%20Ch.pdf",
+   "used_for": "check of the profile's 7.8% peak share"
+  },
+  {
+   "id": "mkroad",
+   "title": "WASET: traffic composition on Karve Road, Pune: 2W 65%, car 19%, 3W 11%, bus 1.5%, cycle 1.3%, LCV 1.3%",
+   "url": "https://publications.waset.org/10001388.pdf",
+   "used_for": "check of the arterial class mix"
+  },
+  {
+   "id": "hcv_ban_2025",
+   "title": "Hindustan Times 2025-02-07: Pune heavy vehicles (>10 wheels) banned 07:00-22:00 Mon-Sat; 6-10 wheel goods only 00-06 on designated routes",
+   "url": "https://www.hindustantimes.com/cities/pune-news/traffic-police-impose-ban-on-heavy-vehicles-to-decongest-pune-city-101738868301181.html",
+   "used_for": "HCV hourly profile in the city"
+  },
+  {
+   "id": "hcv_pcmc",
+   "title": "Times of India 2025-09-08 / 2026-07-29: PCMC heavy-vehicle ban 08-11/12 and 16/17-22",
+   "url": "https://timesofindia.indiatimes.com/city/pune/cops-ease-entry-curbs-on-rmc-trucks-under-pcmc-on-trial-basis/articleshow/132720528.cms",
+   "used_for": "HCV profile (PCMC similar to PMC at this resolution)"
+  },
+  {
+   "id": "news_sinhagad",
+   "title": "Times of India 2025-05-03: 'An estimated over 1.5 lakh vehicles travel on Sinhagad Road daily'",
+   "url": "https://timesofindia.indiatimes.com/city/pune/one-wing-of-sinhagad-road-flyover-opened-to-traffic-on-may-1-eases-travel-time-for-many/articleshow/120833464.cms",
+   "used_for": "check only (not fitted)",
+   "label": "estimated (newspaper)"
+  },
+  {
+   "id": "news_bajirao",
+   "title": "Indian Express 2026-11-05: 'Over 1 lakh vehicles pass through the road every day' (Bajirao / Shivaji Road, MLA quote)",
+   "url": "https://indianexpress.com/article/cities/pune/pune-municipal-corporation-underground-road-tunnel-shaniwarwada-saras-baug-pune-traffic-10952387/",
+   "used_for": "check only (not fitted)",
+   "label": "estimated (newspaper)"
+  },
+  {
+   "id": "news_others_not_used",
+   "title": "Other news figures read but not used: NH48 Khed Shivapur-Ravet 2.1 lakh/day (Bridge Chronicle 2025-02-08, outside the city fabric); Aundh-Sangvi 'third bridge' ~150 veh/day (TOI 2025-11-03, now closed for works); Pune traffic police: 81 lakh vehicles on roads vs 52 lakh in 2018 (ETInfra 2026-08-19, a fleet figure)",
+   "url": "https://infra.economictimes.indiatimes.com/news/roads-highways/pune-traffic-crisis-rooted-in-planning-gaps-as-roads-public-transport-lag-rapid-growth/133342551"
+  },
+  {
+   "id": "rules",
+   "title": "Pune Traffic Police press note 17/11/2026: Baba Bhide Bridge closed from 17/11/2026 23:00 until further orders; Z-Bridge two-wheelers only",
+   "local": "$URBANOS_DATA/raw/traffic-p10/punepolice/",
+   "used_for": "rules",
+   "label": "measured (official order)"
+  }
+ ],
+ "files": {
+  "README.md": {
+   "sha256": "c355907533e7accf0dd8f3aafe9a6f31542cc3ba3678487ff2601a49c115611c",
+   "bytes": 6063
+  },
+  "anchors.csv": {
+   "sha256": "e52e44134aa2f8304c40f1c5b4fc37f5e74eb8c9fe34626964cb4f846955f6eb",
+   "bytes": 21240
+  },
+  "build_report.json": {
+   "sha256": "5420f34d21ffc98ad9dd5391aa86c0f4ccd3290501f43327de17ef15942c4af7",
+   "bytes": 14624
+  },
+  "hourly_major_roads.csv.gz": {
+   "sha256": "011319111280d3c902d5b62d6d950a1c42de862e8dd72c2caca620dc391f9928",
+   "bytes": 3453819
+  },
+  "method.md": {
+   "sha256": "5834b4be6d9996c94db8395df94157e307b8ffdb0dc6d949358e8e3ec3033230",
+   "bytes": 9057
+  },
+  "profiles.csv": {
+   "sha256": "f03fc61c3c9508c3d4d85afb2e70b1e1c4b7ffb9e8d7228b97c5ac8716661e6f",
+   "bytes": 1205
+  },
+  "pune_estimated_traffic_v1.model.json": {
+   "sha256": "82dde504982b86a6f65a86e345a6c1adbac1a26346d2c2982e228f4c400a8acc",
+   "bytes": 59312
+  },
+  "segments.csv": {
+   "sha256": "82e6d8830161c6258b7c777dc54deee30db0f6bd71dd8e311c8309d3fff880e2",
+   "bytes": 17508749
+  },
+  "sites_hourly.csv": {
+   "sha256": "ec1f4bc50f55c4a3e2ea7a3fc711d0e8cc66c09d93aada119165797fd224dbb7",
+   "bytes": 1279249
+  },
+  "wards_from_zones.csv": {
+   "sha256": "1af76082dbbf799ef03d47f3acd2d54a150c6473f153060a6e98d718bd5f08d2",
+   "bytes": 1970
+  },
+  "zones.csv": {
+   "sha256": "f812eedabff9ecc2dcfb67502441d20dd8e6454561420b5b628ad64f24f9f6f2",
+   "bytes": 64464
+  }
+ }
+}

@@ -1,0 +1,8 @@
+{"label": "synthetic", "built_by": "scripts/feedback.py + scripts/build_demand.py (copy of demand-v1 v2 code + --impedance-in/--dump-od-hour)",
+ "inputs": "as ../demand-v1/sources.json",
+ "added_method": [
+  {"what": "congested-time feedback loop between assignment and distribution", "source": "NCHRP Report 716, Travel Demand Forecasting: Parameters and Techniques (TRB 2012), ch. 4 and 6"},
+  {"what": "feedback convergence / reasonableness", "source": "FHWA Travel Model Validation and Reasonableness Checking Manual, 2nd ed. (2010)"},
+  {"what": "MSA averaging of successive skims", "source": "Boyce, Zhang and Lupa (1994), TRR 1443"},
+  {"what": "skeleton capacities and speed-flow curve", "source": "Indo-HCM 2017 Table 5.4 / Table 5.7 (app supplyConfig.ts), as syntheticDemand.ts congestedSkeletonTimes 'p14'"},
+  {"what": "loading unit", "source": "Indo-HCM 2017 Table 5.2 mid-block PCU (app supplyConfig.pcuMidblock)"}]}

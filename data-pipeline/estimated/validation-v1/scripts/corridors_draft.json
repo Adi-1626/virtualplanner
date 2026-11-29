@@ -1,0 +1,422 @@
+[
+ {
+  "id": "jt01_satara_katraj_swargate",
+  "road": "Satara Road",
+  "re": "Satara|Pune.?Satara",
+  "o": [
+   18.4577,
+   73.8581
+  ],
+  "d": [
+   18.5002,
+   73.8579
+  ],
+  "cls": "trunk",
+  "area": "south"
+ },
+ {
+  "id": "jt02_sinhagad_vadgaon_rajaram",
+  "road": "Sinhagad Road",
+  "re": "Sinhagad|Sinhgad",
+  "o": [
+   18.4705,
+   73.8153
+  ],
+  "d": [
+   18.4925,
+   73.83
+  ],
+  "cls": "primary",
+  "area": "southwest"
+ },
+ {
+  "id": "jt03_karve_karishma_deccan",
+  "road": "Karve Road",
+  "re": "Karve Road|Karve Rd",
+  "o": [
+   18.5025,
+   73.8215
+  ],
+  "d": [
+   18.5133,
+   73.841
+  ],
+  "cls": "primary",
+  "area": "west"
+ },
+ {
+  "id": "jt04_fc_deccan_shivajinagar",
+  "road": "Fergusson College Road",
+  "re": "Gopal Krushna Gokhale|Fergusson",
+  "o": [
+   18.5165,
+   73.8412
+  ],
+  "d": [
+   18.5292,
+   73.844
+  ],
+  "cls": "secondary",
+  "area": "central"
+ },
+ {
+  "id": "jt05_jm_deccan_balgandharva",
+  "road": "Jangli Maharaj Road",
+  "re": "Jangli Maharaj",
+  "o": [
+   18.515,
+   73.8426
+  ],
+  "d": [
+   18.5265,
+   73.8505
+  ],
+  "cls": "secondary",
+  "area": "central"
+ },
+ {
+  "id": "jt06_nagar_yerwada_vimannagar",
+  "road": "Nagar Road",
+  "re": "Nagar Road|Pune.?Ahmednagar|Ahmednagar",
+  "o": [
+   18.549,
+   73.889
+  ],
+  "d": [
+   18.562,
+   73.917
+  ],
+  "cls": "trunk",
+  "area": "east"
+ },
+ {
+  "id": "jt07_solapur_pulgate_hadapsar",
+  "road": "Solapur Road",
+  "re": "Solapur",
+  "o": [
+   18.5025,
+   73.888
+  ],
+  "d": [
+   18.501,
+   73.926
+  ],
+  "cls": "trunk",
+  "area": "southeast"
+ },
+ {
+  "id": "jt08_paud_kothruddepot_paudphata",
+  "road": "Paud Road",
+  "re": "Paud",
+  "o": [
+   18.507,
+   73.798
+  ],
+  "d": [
+   18.5085,
+   73.8245
+  ],
+  "cls": "primary",
+  "area": "west"
+ },
+ {
+  "id": "jt09_baner_baner_university",
+  "road": "Baner Road",
+  "re": "Gopal Hari Deshmukh",
+  "o": [
+   18.56,
+   73.781
+  ],
+  "d": [
+   18.5435,
+   73.8265
+  ],
+  "cls": "primary",
+  "area": "northwest"
+ },
+ {
+  "id": "jt10_ganeshkhind_university_shivajinagar",
+  "road": "Ganeshkhind (University) Road",
+  "re": "Ganeshkhind|University Road",
+  "o": [
+   18.539,
+   73.8285
+  ],
+  "d": [
+   18.53,
+   73.848
+  ],
+  "cls": "primary",
+  "area": "central"
+ },
+ {
+  "id": "jt11_oldmumbai_bopodi_shivajinagar",
+  "road": "Old Mumbai-Pune Highway",
+  "re": "Mumbai.?Pune|Old Mumbai|Pune.?Mumbai",
+  "o": [
+   18.569,
+   73.8335
+  ],
+  "d": [
+   18.5355,
+   73.8505
+  ],
+  "cls": "trunk",
+  "area": "north"
+ },
+ {
+  "id": "jt12_shivajird_swargate_shivajinagar",
+  "road": "Shivaji Road via Shivaji Bridge",
+  "re": "Shivaji Road|Shivaji Bridge",
+  "o": [
+   18.501,
+   73.8582
+  ],
+  "d": [
+   18.5292,
+   73.8508
+  ],
+  "cls": "trunk",
+  "area": "central"
+ },
+ {
+  "id": "jt13_tilak_swargate_alkachowk",
+  "road": "Tilak Road",
+  "re": "Lokmanya Tilak Marg",
+  "o": [
+   18.5015,
+   73.858
+  ],
+  "d": [
+   18.512,
+   73.844
+  ],
+  "cls": "secondary",
+  "area": "central"
+ },
+ {
+  "id": "jt14_bajirao_shaniwarwada_swargate",
+  "road": "Bajirao Road",
+  "re": "Bajirao",
+  "o": [
+   18.5212,
+   73.855
+  ],
+  "d": [
+   18.5058,
+   73.854
+  ],
+  "cls": "secondary",
+  "area": "central"
+ },
+ {
+  "id": "jt15_airport_shastrinagar_airport",
+  "road": "Airport Road",
+  "re": "Airport",
+  "o": [
+   18.5625,
+   73.9005
+  ],
+  "d": [
+   18.576,
+   73.906
+  ],
+  "cls": "primary",
+  "area": "east"
+ },
+ {
+  "id": "jt16_bundgarden_station_bundgarden",
+  "road": "Bund Garden Road",
+  "re": "Bund Garden|Bundgarden",
+  "o": [
+   18.529,
+   73.874
+  ],
+  "d": [
+   18.539,
+   73.884
+  ],
+  "cls": "primary",
+  "area": "east"
+ },
+ {
+  "id": "jt17_ghole_sb_senapatibapat",
+  "road": "Senapati Bapat Road",
+  "re": "Senapati Bapat",
+  "o": [
+   18.533,
+   73.83
+  ],
+  "d": [
+   18.517,
+   73.836
+  ],
+  "cls": "secondary",
+  "area": "central"
+ },
+ {
+  "id": "jt18_universityrd_aundh_university",
+  "road": "University Road (Aundh)",
+  "re": "University Road",
+  "o": [
+   18.564,
+   73.813
+  ],
+  "d": [
+   18.5428,
+   73.8282
+  ],
+  "cls": "primary",
+  "area": "northwest"
+ },
+ {
+  "id": "jt19_bypass_chandani_warje",
+  "road": "Mumbai-Bengaluru Bypass (NH48)",
+  "re": "Katraj - Dehu|Bypass",
+  "o": [
+   18.5,
+   73.793
+  ],
+  "d": [
+   18.47,
+   73.815
+  ],
+  "cls": "trunk",
+  "area": "southwest"
+ },
+ {
+  "id": "jt20_kondhwa_lullanagar_kondhwa",
+  "road": "Kondhwa Road",
+  "re": "Kondhwa",
+  "o": [
+   18.488,
+   73.889
+  ],
+  "d": [
+   18.47,
+   73.89
+  ],
+  "cls": "primary",
+  "area": "southeast"
+ },
+ {
+  "id": "jt21_nibm_kondhwa_nibm",
+  "road": "NIBM Road",
+  "re": "NIBM|Mohammadwadi",
+  "o": [
+   18.474,
+   73.892
+  ],
+  "d": [
+   18.471,
+   73.91
+  ],
+  "cls": "secondary",
+  "area": "southeast"
+ },
+ {
+  "id": "jt22_kharadi_bypass_magarpatta",
+  "road": "Kharadi-Hadapsar Bypass",
+  "re": "Kharadi|Bypass|Mundhwa",
+  "o": [
+   18.545,
+   73.933
+  ],
+  "d": [
+   18.515,
+   73.933
+  ],
+  "cls": "primary",
+  "area": "east"
+ },
+ {
+  "id": "jt23_pashan_pashan_university",
+  "road": "Pashan Road",
+  "re": "Pashan",
+  "o": [
+   18.539,
+   73.796
+  ],
+  "d": [
+   18.539,
+   73.826
+  ],
+  "cls": "primary",
+  "area": "northwest"
+ },
+ {
+  "id": "jt24_alandi_vishrantwadi_rto",
+  "road": "Alandi Road",
+  "re": "Alandi",
+  "o": [
+   18.573,
+   73.878
+  ],
+  "d": [
+   18.542,
+   73.862
+  ],
+  "cls": "primary",
+  "area": "north"
+ },
+ {
+  "id": "jt25_hinjewadi_wakad_phase1",
+  "road": "Hinjewadi\u2013Wakad Road",
+  "re": "Hinjewadi|Wakad|Rajiv Gandhi Infotech|Shivaji Chowk",
+  "o": [
+   18.598,
+   73.762
+  ],
+  "d": [
+   18.591,
+   73.738
+  ],
+  "cls": "primary",
+  "area": "pcmc"
+ },
+ {
+  "id": "jt26_laxmi_bt_kawade_mg",
+  "road": "Laxmi Road",
+  "re": "Laxmi",
+  "o": [
+   18.515,
+   73.845
+  ],
+  "d": [
+   18.5156,
+   73.868
+  ],
+  "cls": "secondary",
+  "area": "central"
+ },
+ {
+  "id": "jt27_sangamwadi_rto_yerwada",
+  "road": "Sangamwadi / Yerwada Bridge route",
+  "re": "Sangamwadi|Yerwada|Yerawada|Sadhu Vaswani|Ambedkar|Golf Club",
+  "o": [
+   18.53,
+   73.862
+  ],
+  "d": [
+   18.546,
+   73.883
+  ],
+  "cls": "primary",
+  "area": "central"
+ },
+ {
+  "id": "jt28_mgroad_camp",
+  "road": "Prince of Wales Drive / Camp",
+  "re": "Prince of Wales|Solapur Bazar|Golibar|M\\.? ?G\\.? Road|Mahatma Gandhi",
+  "o": [
+   18.515,
+   73.878
+  ],
+  "d": [
+   18.498,
+   73.886
+  ],
+  "cls": "secondary",
+  "area": "central"
+ }
+]

@@ -258,7 +258,7 @@ Assumptions to know [traffic-v1/method.md §7]:
 
 ## 5. Synthetic pipeline, step by step
 
-All steps run on the dev machine from the named folder. Heavy steps take `flock /workspace/work/heavy.lock`. Run order:
+The scripts are in git under [`data-pipeline/`](../../data-pipeline/README.md) since 2026-11-29 (paths from `URBANOS_DATA`; run from the repo root as `python3 data-pipeline/<tier>/<dataset>/scripts/<script>.py`). The commands quoted below are the form they were originally run in, from the dataset folder on the dev machine, with heavy steps under `flock /workspace/work/heavy.lock`. Run order:
 
 ```
 raw/traffic-p10 (CMP-2024, DPRs, PMC DP 2011)        OSM index + pbf (2026-11-02)
@@ -434,19 +434,21 @@ tuning in `frontend/src/engine/testing/citywide/citywideBands.ts` and are never 
 
 ## 7. Where the data lives, regenerating from scratch, known gaps
 
-### 7.1 Where it lives (nothing below is in git unless stated)
+### 7.1 Where it lives (data is not in git; the build scripts are, in `data-pipeline/`)
 
 | What | Location | Size / note |
 |---|---|---|
 | All tiers | `/workspace/work/urbanos-data/` on the Hark dev sandbox (`URBANOS_DATA_DIR`) | raw 3.2 GB, derived 2.9 GB, estimated 22 MB, synthetic 33 MB (`du`, 2026-11-29) |
 | OSM pbf + indexes | `/workspace/work/virtualplanner/backend/data/osm/` | pbf 222 MB, `osm_index.db` 175 MB, `feasibility_layers.db` 7.9 MB [DEVELOPER_HANDBOOK §2.1] |
 | In git | curated traffic JSON (`backend/data/observed_*`, `diurnal`, `network_corrections`), `backend/data/estimated_traffic/pune_estimated_traffic_v1.json`, `docs/urbanos/pune_project_facts.json`, the city-wide area set `citywideAreas.json` | — |
-| **Not** in git | every build script under `urbanos-data/*/scripts/` | the scripts live with the data |
+| Build scripts, **in git** | [`data-pipeline/`](../../data-pipeline/README.md), mirroring `urbanos-data/` (`raw/traffic-p10`, `estimated/{traffic-v1,validation-v1}`, `synthetic/{landuse-v1,demand-v1,demand-v3}`), with reference copies of each dataset's README / method / sources and one path config `data-pipeline/urbanos_paths.py` (`URBANOS_DATA`, default `../urbanos-data` next to the repo; `OSM_INDEX`, `OSM_PBF`) | added 2026-11-29; the originals under `urbanos-data/*/scripts/` are left as they were |
 | Handover zip `UrbanOS-final-2026-11-27.zip` (+ `UrbanOS-snapshot-2026-11-27.zip`), `/workspace/work/` | source, git bundle, `urbanos-data/estimated/{traffic-v1,validation-v1}`, `urbanos-data/synthetic/{landuse-v1,demand-v1}` | excludes `raw/`, `derived/` and **`synthetic/demand-v3`** (built 2026-11-27 19:27, after the zip was made at 13:43; checked by `unzip -l`) |
-| Older full data zips, `/workspace/work/export/` | `urbanos-data-raw.zip` (970 MB), `urbanos-data-derived.zip` (1.16 GB), 2026-11-14 | Predate `raw/traffic-p10` (2026-11-23), so they do not hold it. Note: DEVELOPER_HANDBOOK §2.1 says these zips are no longer in `export/`; they are present on 2026-11-29 |
-| Google Drive | — | **UNVERIFIED**: no file in the repo or data folders records a Drive upload |
+| Older full data zips, `/workspace/work/export/` | `urbanos-data-raw.zip` (970 MB), `urbanos-data-derived.zip` (1.16 GB), 2026-11-14 | Predate `raw/traffic-p10` (2026-11-23), so they do not hold it. Present on 2026-11-29 (DEVELOPER_HANDBOOK §2.1 corrected) |
+| Google Drive, folder **"UrbanOS data 2026-11-29"** (user's Drive) | one zip per dataset folder: `raw/*.zip`, `derived/*.zip`, `other/estimated.zip`, `other/synthetic.zip` (incl. `demand-v3`); paths inside start at the data root | uploaded 2026-11-29; setup in `data-pipeline/README.md` (unzip all into `../urbanos-data`) |
 
 ### 7.2 Regenerate from scratch (order matters)
+
+Steps 3–5 have exact commands in [`data-pipeline/README.md`](../../data-pipeline/README.md) (setup, Python deps, run order).
 
 1. **OSM**: from `backend/`, run `python -m osm.build_index` (downloads Geofabrik western-zone, needs `osmium`), then
    `python -m feasibility.build_layers`. A new extract will differ from the 2026-11-02 one that every estimated and
@@ -458,7 +460,7 @@ tuning in `frontend/src/engine/testing/citywide/citywideBands.ts` and are never 
 3. **Official traffic** (`raw/traffic-p10/`):
    - re-download the PDFs from the URLs in `sources.json`
    - `pdftotext` each (OCR for the police notes)
-   - run `scripts/parse_cmp2024.py`, `parse_dpr2021.py`, `parse_sk2022.py` from the folder
+   - run `data-pipeline/raw/traffic-p10/scripts/parse_cmp2024.py`, `parse_dpr2021.py`, `parse_sk2022.py` (they change into `$URBANOS_DATA/raw/traffic-p10` themselves)
    - check that the sha256 of each PDF matches `sources.json`
 4. **Estimated**:
    - traffic-v1: `geocode_zones.py`, `geocode_zones_pass2.py` (the Nominatim/Photon answers can change; the cached
@@ -472,17 +474,14 @@ tuning in `frontend/src/engine/testing/citywide/citywideBands.ts` and are never 
 
 ### 7.3 Known gaps
 
-- **Hard-coded paths.** Build scripts use absolute `/workspace/work/…` paths. Counted with `grep` 2026-11-29:
-  - `build_estimated_traffic.py` 9
-  - `build_synthetic_landuse.py` 15
-  - `extract_osm_landuse.py` 3
-  - `build_records.py` 4
-  - `snap_corridors.py` 2
-  - `build_demand.py` 2 each
-  - landuse-v1 reads the hourly profile from a worktree (`/workspace/work/wt-p9-calibration/backend/data/diurnal/pune_hourly_profile_v1.json`; the same file is in the repo at `backend/data/diurnal/`)
-  - `feedback.py` needs `PYTHONPATH=/workspace/work/p14-run/pydeps`
-  - On another PC these must be edited.
-- **Scripts are not version-controlled.** They live only in `urbanos-data/` (and the zip, except demand-v3).
+- **Hard-coded paths: fixed 2026-11-29.** The scripts had absolute `/workspace/work/…` paths (e.g. 15 in
+  `build_synthetic_landuse.py`, 9 in `build_estimated_traffic.py`) and read the hourly profile from a worktree. The
+  copies in `data-pipeline/` take every path from `urbanos_paths.py` (`URBANOS_DATA`, repo-relative `backend/data/…`);
+  `grep -rn /workspace data-pipeline` gives 0 hits. validation-v1 used a byte-identical copy of `osm_index.db`
+  (`cmp`, 2026-11-29); it now reads `OSM_INDEX`. The originals inside `urbanos-data/*/scripts/` still have the old
+  paths; use the `data-pipeline/` copies.
+- **Scripts are version-controlled since 2026-11-29** (`data-pipeline/`). The run-folder helpers that score and gate
+  models (`score_p10.py`, `gen_record.py`, `choose.py`, `p16-run`/`p19-run` shell scripts) are still outside git.
 - **No Pune OD matrix, no TAZ polygons, no hourly class counts after 2018, no ATMS volumes.** Zones are geocoded
   points; 82 % of building uses and 98.6 % of floors are rules [landuse-v1/README; demand-v1/method.md §8;
   raw/traffic-p10/README].

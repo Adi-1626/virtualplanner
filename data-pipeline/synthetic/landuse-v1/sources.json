@@ -1,0 +1,149 @@
+{
+ "label": "synthetic",
+ "built": "2026-11-25 08:56:05 UTC",
+ "inputs": [
+  {
+   "id": "osm_index",
+   "path": "<repo>/backend/data/osm/osm_index.db",
+   "what": "OSM buildings (Geofabrik western-zone 2026-11-02, \u00a9 OpenStreetMap contributors, ODbL 1.0)",
+   "used_for": "footprints, building tags, levels/height"
+  },
+  {
+   "id": "osm_pbf",
+   "path": "<repo>/backend/data/osm/western-zone-latest.osm.pbf",
+   "what": "same extract",
+   "used_for": "landuse polygons and POIs (cache/osm_landuse_pois.json.gz via scripts/extract_osm_landuse.py)"
+  },
+  {
+   "id": "cmp2024_zones",
+   "path": "$URBANOS_DATA/estimated/traffic-v1/zones.csv",
+   "what": "CMP-2024 Annex 2.1/2.2 zone population and employment 2024, zone points geocoded in traffic-v1 (estimated)",
+   "used_for": "zone totals (exact), building-to-zone assignment"
+  },
+  {
+   "id": "cmp2024_report",
+   "path": "$URBANOS_DATA/raw/traffic-p10/pdf/cmp_pmr_update_2024_final.txt",
+   "url": "see $URBANOS_DATA/raw/traffic-p10/sources.json",
+   "used_for": "HH size, WFPR, PCTR, purpose split, mode share, trip-end model, Census 2011 and 2024 totals (Tables 2-29, 2-36, 2-37, 2-38, 2-55, 2-68, 3-3, 3-13, 3-17, 3-18, 11, 12)"
+  },
+  {
+   "id": "dpr_2a2b",
+   "path": "$URBANOS_DATA/raw/traffic-p10/pdf/dpr_phase2_part1_line2A_2B_2024.txt",
+   "used_for": "vehicle occupancy (Tables 3-18, 3-24)"
+  },
+  {
+   "id": "pmc_dp_traffic",
+   "path": "$URBANOS_DATA/raw/traffic-p10/pdf/pmc_dp_traffic_transportation_report.txt",
+   "used_for": "occupancy 2008 (Table 5.8), PCU values (Table 5.3)"
+  },
+  {
+   "id": "census2011_pmc_wards",
+   "path": "$URBANOS_DATA/derived/census2011_pune_wards/2026-11-13/census2011_pune_wards.json",
+   "used_for": "Census 2011 PMC (old limits) population check"
+  },
+  {
+   "id": "hourly_profile",
+   "path": "<repo>/backend/data/diurnal/pune_hourly_profile_v1.json",
+   "used_for": "vehicle hourly profile (check of the assumed purpose profiles)"
+  },
+  {
+   "id": "irc106",
+   "url": "https://archive.org/stream/gov.in.irc.106.1990/irc.gov.in.106.1990_djvu.txt",
+   "used_for": "PCU factors Table 1 (opened 2026-11-25)"
+  }
+ ],
+ "web_sources": [
+  {
+   "url": "https://indianexpress.com/article/cities/pune/37-it-companies-left-hinjewadi-it-park-in-last-10-years-owing-to-poor-infrastructure-9364468",
+   "used_for": "RGIP Hinjewadi manpower ~2,17,412 (MIDC official quoted, May 2024)",
+   "kind": "press quoting MIDC"
+  },
+  {
+   "url": "https://hiapune.in/about-rgip.html",
+   "used_for": "RGIP >3,00,000 employees (industry association)",
+   "kind": "association"
+  },
+  {
+   "url": "https://www.eonfreezone.com/about-us",
+   "used_for": "EON Free Zone ~6.2 million sq ft, ~57 acres",
+   "kind": "company"
+  },
+  {
+   "url": "https://irpr.network/india-city/pune/magarpatta-city",
+   "used_for": "Magarpatta Cybercity ~4 million sq ft office",
+   "kind": "secondary"
+  },
+  {
+   "url": "https://indianexpress.com/article/cities/pune/pune-industrial-belt-extortion-hafta-takka-chakan-bhosari-midc-10856021/",
+   "used_for": "Bhosari MIDC 3-4 lakh workers (association, Aug 2026)",
+   "kind": "press"
+  },
+  {
+   "url": "https://indianexpress.com/article/cities/pune/diagnosing-crisis-rti-gaps-class-iv-posts-vacant-doctor-positions-sassoon-hospital-10068279/",
+   "used_for": "Sassoon 1,296 beds, ~2,000 OPD/day",
+   "kind": "press (RTI)"
+  },
+  {
+   "url": "https://www.dmhospital.org/about-hospital",
+   "used_for": "Deenanath Mangeshkar 800 beds",
+   "kind": "hospital"
+  },
+  {
+   "url": "https://www.kemhospitalpune.org/about-kem",
+   "used_for": "KEM 550+ beds",
+   "kind": "hospital"
+  },
+  {
+   "url": "https://rubyhall.com/about-us",
+   "used_for": "Ruby Hall 600 beds, 300+ consultants, 1,500 paramedical",
+   "kind": "hospital"
+  },
+  {
+   "url": "https://www.jehangirhospital.com/about-us/",
+   "used_for": "Jehangir 350 beds, 300+ consultants, 1,500 staff",
+   "kind": "hospital"
+  },
+  {
+   "url": "https://www.ycmhpgi.org/dean-details.php",
+   "used_for": "YCM 750 beds",
+   "kind": "PCMC institution"
+  },
+  {
+   "url": "https://cms.sinhgad.edu/sinhgad-institutes/about.aspx",
+   "used_for": "Sinhgad 12 campuses, 7,000+ employees, 70,000+ students",
+   "kind": "institution"
+  },
+  {
+   "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2339481",
+   "used_for": "Symbiosis 62,000+ students 2025-26 (all campuses)",
+   "kind": "official (PIB)"
+  },
+  {
+   "url": "https://www.hindustantimes.com/cities/pune-news/pune-railway-station-sees-surge-in-footfall-101751741055772.html",
+   "used_for": "Pune station footfall 1,71,696/day (railway division data)",
+   "kind": "press quoting railways"
+  },
+  {
+   "url": "https://en.wikipedia.org/wiki/Pune_Airport",
+   "used_for": "AAI passengers FY2025-26 1,10,05,988",
+   "kind": "secondary citing AAI"
+  },
+  {
+   "url": "https://www.punemetrorail.org/Daily-Ridership-Bits",
+   "used_for": "metro daily rides (Nov 2026, ~1.5-2.7 lakh)",
+   "kind": "official (Maha-Metro)"
+  },
+  {
+   "url": "https://timesofindia.indiatimes.com/city/pune/rain-traffic-chaos-push-metro-daily-footfall-to-2-4-lakh-in-aug-highest-for-any-month-this-year-so-far/articleshow/133690847.cms",
+   "used_for": "metro average 2.39 lakh/day Aug 2026",
+   "kind": "press"
+  }
+ ],
+ "outputs": {
+  "buildings.csv.gz": "8ee8e0c4408c1bb2e408993fbb761c01d56d5dd4b5c687998828636c8f61a697",
+  "employers.csv": "c12fbbff80b8117b7e0fee6a10b2fb8340459fc27f20877adab123f734848c06",
+  "zones_synthetic.csv": "39e34b343c6eb5746dd9646032f9838139621f1dddcc977a3940f8374267c2cd",
+  "trip_rates.json": "31ee58ee6804588608829dce07b267b539dfca5685580f1eed2f40e1f3eaca1e",
+  "build_report.json": "b2366e912300ce32443ceadff886520da56279fe7d2d2e3b823abfa6b1674d7e"
+ }
+}

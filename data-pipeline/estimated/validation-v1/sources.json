@@ -1,0 +1,27 @@
+{
+  "dataset": "p13_project_validation_v1",
+  "label": "estimated / third-party (project-level validation data); never mixed with the app's official count set",
+  "allowed_by_user": "2026-11-25: college project; OK not to have PMC official counts now; a project-level validation on non-official data, labelled estimated / third-party, separate from the official-count check",
+  "files": {
+    "journey_times.csv": "56 records: 28 corridors x (weekday 09:00, 23:00) Google Maps typical driving time ranges, distance and via-road; O/D snapped to the local OSM index",
+    "counts.csv": "32 peak-hour site counts (both directions) from the Maha-Metro Phase-2 DPR UMTC surveys (Nov-Dec 2021), motor vehicles, factored to 2026",
+    "tomtom_city.json": "TomTom Traffic Index 2025 city figures (cross-check only)",
+    "records.json": "what the P13 harness reads (seed roads, O/D, targets, split)",
+    "split.json": "the 50/50 calibration / hold-out split (seed 13), decided before any tuning run",
+    "raw/": "the browser sessions' verbatim notes (gmaps-jt-b4 is REJECTED: wrong departure time, read again by gmaps-jt-fix)",
+    "scripts/": "corridors_draft.json, snap_corridors.py, build_journey_times.py, build_records.py"
+  },
+  "sources": [
+    {"id": "gmaps", "title": "Google Maps directions, driving, 'Depart at' Tue 2026-12-01 09:00 and 23:00 IST (typical traffic)", "url": "https://www.google.com/maps/dir/", "accessed": "2026-11-25 IST", "method": "browser read of the recommended route card; point value = midpoint of the 'typically X-Y min' range", "label": "estimated (third-party)"},
+    {"id": "dpr2021", "title": "Maha-Metro Pune Metro Phase-2 DPR Part 1 (2024), UMTC primary surveys Nov-Dec 2021 (screen line, outer cordon, mid-block; peak hour per site)", "url": "https://www.punemetrorail.org/download/DPR01.pdf", "local": "$URBANOS_DATA/raw/traffic-p10/csv/dpr2021_counts_screenline_cordon_midblock_tmc.csv", "label": "published-study count (government agency survey), factored to 2026: estimated"},
+    {"id": "tomtom", "title": "TomTom Traffic Index 2025, Pune", "url": "https://www.tomtom.com/traffic-index/city/pune/", "accessed": "2026-11-25", "label": "estimated (third-party)"},
+    {"id": "osm", "title": "OpenStreetMap, Geofabrik western-zone 2026-11-02 (local index)", "licence": "ODbL 1.0", "used_for": "corridor O/D snapping and routing"}
+  ],
+  "not_used": [
+    {"what": "Kureshi 2026 / NICMAR 2025 west-Pune junction counts", "why": "they set the default edge flow per lane (AreaDemand.ts), so they are not independent"},
+    {"what": "Gunjan Chowk 2017 and CMP 2008 counts", "why": "they are the official-count check's own sites"},
+    {"what": "DPR 2021 intersection (TMC) totals", "why": "need junction-node matching (not done); listed as a gap"},
+    {"what": "Swargate-Katraj DPR 2022 mid-blocks", "why": "mid-block locations not given precisely enough to match OSM ways"},
+    {"what": "news articles", "why": "never a counts source"}
+  ]
+}

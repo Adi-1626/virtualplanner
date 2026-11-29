@@ -1,0 +1,50 @@
+{
+ "label": "synthetic",
+ "built_by": "scripts/build_demand.py",
+ "inputs": [
+  {
+   "path": "urbanos-data/synthetic/landuse-v1/buildings.csv.gz",
+   "use": "building residents, jobs, seats, use class -> trip-end weights; zone group -> model zone; activity-weighted zone centroids",
+   "label": "synthetic"
+  },
+  {
+   "path": "urbanos-data/synthetic/landuse-v1/zones_synthetic.csv",
+   "use": "zone names; out-of-box CMP-2024 zones as external zones (population, employment)",
+   "label": "synthetic (CMP-2024 totals exact)"
+  },
+  {
+   "path": "urbanos-data/synthetic/landuse-v1/trip_rates.json",
+   "use": "trip rates, purpose split, NHB share, HBO attraction split, mode shares (CMP-2024 Table 2-55 + 2026 metro adjustment), occupancy (Metro DPR 2A/2B Table 3-24), PCU (IRC:106-1990), hourly purpose shapes (assumed) and the project all-vehicle profile",
+   "label": "cited per item there"
+  },
+  {
+   "path": "virtualplanner/backend/data/osm/osm_index.db",
+   "use": "main-road skeleton (motorway..tertiary and links) for the zone-to-zone impedance and the city paths of the study-area cut",
+   "label": "OpenStreetMap (ODbL), Geofabrik western-zone extract 2026-11-02"
+  },
+  {
+   "path": "urbanos-data/raw/traffic-p10/pdf/pmc_dp_traffic_transportation_report.txt",
+   "use": "Pune gravity deterrence form F = C^a exp(b C) and a = -1.07986 (two-wheeler-owning group), section 7.5",
+   "label": "published (PMC DP traffic report 2011)"
+  },
+  {
+   "path": "urbanos-data/raw/traffic-p10/pdf/cmp_pmr_update_2024_final.txt",
+   "use": "Table 2-36 per-capita trip rates; Table 2-37 purpose split; Table 2-38 mode-wise trip lengths and the all-mode mean 5.38 km (gravity target); Table 3-3/3-18 daily trips (check); Table 3-18 average network speed 25 km/h",
+   "label": "published (CMP-2024 PMR)"
+  },
+  {
+   "path": "urbanos-data/raw/traffic-p10/pdf/dpr_phase2_part1_line2A_2B_2024.txt",
+   "use": "Table 3-53 TLFD: motorised mean 7.40 km (check only)",
+   "label": "published (Maha-Metro DPR 2024, UMTC surveys 2021)"
+  },
+  {
+   "path": "frontend/src/engine/simulation/TrafficMicroSim.ts VEHICLE_TYPES",
+   "use": "truck share of motor vehicles 2.1% (Gunjan Chowk classified counts, Thakur et al. 2017) for the freight total",
+   "label": "published count via the app"
+  }
+ ],
+ "outputs": {
+  "out/pune_synthetic_demand_v1.json": "8e0f87ea0cc89a579c7abda74b20bacec86511e105fa1b5940de0bcf2f6cba39",
+  "out/trip_ends.csv.gz": "e89b19474fa08cdb337df65d9fc70e89aedddfed9ea278f5c480ffcd585720bd"
+ }
+}
