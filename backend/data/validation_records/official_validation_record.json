@@ -1,0 +1,478 @@
+{
+  "schema": "twincity.official_validation_record/v1",
+  "dataClass": "model_output",
+  "codeRevision": "7e6d8b1",
+  "simulationRevision": "7e6d8b1",
+  "generatorSha256": "fc48c258be083d879a974b67819fcd6cfc6d3ca4cab2ec65aa5976e42d60e737",
+  "scoringFingerprints": {
+    "score.py": "da3e3edf88c6ed316d55f4ccebd4edd01ba5ac2fd42dd85cfed2490dd0bea98a",
+    "score_p10.py": "3ed6bc7bd7a251db5d26581814a7d6d65a71f3963a42754d25bbe67666eaa8f0"
+  },
+  "measurementBasis": "CMP 2008 river screen line (motorised share) and Gunjan Chowk 2017; Sambhaji Bridge model excludes two-wheelers (1 - TW, TW=0.52) to match its non-two-wheeler count.",
+  "default": {
+    "modelId": "default",
+    "modelLabel": "Area estimate (class-typical flows, synthetic OFF)",
+    "modelConfig": {
+      "demandModel": "area_estimate",
+      "supplyModel": "p13",
+      "syntheticDemand": false
+    },
+    "sourceRun": "repro-20261130-official-default",
+    "codeRevision": "7e6d8b1",
+    "inputSha256": "c8bb6db67037c0a6852ef2bb19c9cdaf22a54ec79761db28e6b4063ed712ae6b",
+    "measurementBasis": "CMP 2008 river screen line (motorised share) and Gunjan Chowk 2017; Sambhaji Bridge model excludes two-wheelers (1 - TW, TW=0.52) to match its non-two-wheeler count.",
+    "available": true,
+    "stale": false,
+    "verdict": "fails_validation",
+    "sites": [
+      {
+        "id": "cmp08_shivaji",
+        "name": "Shivaji Bridge",
+        "role": "calibration",
+        "hour": 18,
+        "count": 7245,
+        "model": 2444
+      },
+      {
+        "id": "cmp08_mhatre",
+        "name": "Mathre (Mhatre) Bridge",
+        "role": "holdout",
+        "hour": 18,
+        "count": 9753,
+        "model": 5013
+      },
+      {
+        "id": "cmp08_shinde",
+        "name": "Shinde Bridge",
+        "role": "calibration",
+        "hour": 18,
+        "count": 4636,
+        "model": 1631
+      },
+      {
+        "id": "cmp08_tilak",
+        "name": "Tilak Bridge",
+        "role": "holdout",
+        "hour": 10,
+        "count": 2070,
+        "model": 1799
+      },
+      {
+        "id": "cmp08_smjoshi",
+        "name": "S. M. Joshi Bridge",
+        "role": "calibration",
+        "hour": 11,
+        "count": 4036,
+        "model": 2080
+      },
+      {
+        "id": "cmp08_sambhaji",
+        "name": "Sambhaji Bridge (Lakdi Pul)",
+        "role": "holdout",
+        "hour": 11,
+        "count": 4251,
+        "model": 2006
+      },
+      {
+        "id": "cmp08_rajaram",
+        "name": "Raja Ram Bridge",
+        "role": "calibration",
+        "hour": 10,
+        "count": 7050,
+        "model": 7304
+      },
+      {
+        "id": "cmp08_sangam",
+        "name": "Sangam Bridge",
+        "role": "calibration",
+        "hour": 19,
+        "count": 15640,
+        "model": 10907
+      },
+      {
+        "id": "cmp08_yerwada_ambedkar",
+        "name": "Yerwada Bridge (14,240 veh, 18-19 h) + Ambedkar Bridge (6,000 veh, 19-20 h)",
+        "role": "holdout",
+        "hour": 18,
+        "count": 19143,
+        "model": 18890
+      },
+      {
+        "id": "cmp08_wadia_rob",
+        "name": "ROB at Wadia College",
+        "role": "calibration",
+        "hour": 11,
+        "count": 4454,
+        "model": 3084
+      },
+      {
+        "id": "cmp08_rangehill_rub",
+        "name": "RUB at Range Hill Road",
+        "role": "holdout",
+        "hour": 16,
+        "count": 1611,
+        "model": 2795
+      },
+      {
+        "id": "cmp08_sancheti_rob",
+        "name": "ROB near Sancheti Hospital",
+        "role": "calibration",
+        "hour": 19,
+        "count": 6255,
+        "model": 5720
+      },
+      {
+        "id": "gunjan17_09",
+        "name": "Nagar Road at Gunjan Chowk",
+        "role": "holdout",
+        "hour": 9,
+        "count": 10034,
+        "model": 5804
+      },
+      {
+        "id": "gunjan17_14",
+        "name": "Nagar Road at Gunjan Chowk",
+        "role": "holdout",
+        "hour": 14,
+        "count": 6581,
+        "model": 4084
+      },
+      {
+        "id": "gunjan17_19",
+        "name": "Nagar Road at Gunjan Chowk",
+        "role": "holdout",
+        "hour": 19,
+        "count": 9460,
+        "model": 5804
+      }
+    ],
+    "river": {
+      "crossings": 9,
+      "model": 52074,
+      "count": 73824,
+      "pct": -0.29462
+    },
+    "summary": {
+      "n": 15,
+      "gehAll": 2,
+      "gehCalibration": 1,
+      "nCalibration": 7,
+      "gehHoldout": 1,
+      "nHoldout": 8,
+      "flowOk": 3,
+      "meanGeh": 32.229,
+      "riverPct": -0.29462
+    },
+    "estimatedSites": [
+      {
+        "id": "cmp08_shivaji",
+        "role": "calibration",
+        "hour": 18,
+        "target": 7503,
+        "model": 2444
+      },
+      {
+        "id": "cmp08_mhatre",
+        "role": "holdout",
+        "hour": 18,
+        "target": 9152,
+        "model": 5013
+      },
+      {
+        "id": "cmp08_shinde",
+        "role": "calibration",
+        "hour": 18,
+        "target": 5662,
+        "model": 1631
+      },
+      {
+        "id": "cmp08_tilak",
+        "role": "holdout",
+        "hour": 10,
+        "target": 5440,
+        "model": 1799
+      },
+      {
+        "id": "cmp08_smjoshi",
+        "role": "calibration",
+        "hour": 11,
+        "target": 5875,
+        "model": 2080
+      },
+      {
+        "id": "cmp08_sambhaji",
+        "role": "holdout",
+        "hour": 11,
+        "target": 5707,
+        "model": 4180
+      },
+      {
+        "id": "cmp08_rajaram",
+        "role": "calibration",
+        "hour": 10,
+        "target": 7743,
+        "model": 7304
+      },
+      {
+        "id": "cmp08_sangam",
+        "role": "calibration",
+        "hour": 19,
+        "target": 20166,
+        "model": 10907
+      },
+      {
+        "id": "cmp08_yerwada_ambedkar",
+        "role": "holdout",
+        "hour": 18,
+        "target": 21694,
+        "model": 18890
+      },
+      {
+        "id": "cmp08_sancheti_rob",
+        "role": "calibration",
+        "hour": 19,
+        "target": 16025,
+        "model": 5720
+      }
+    ],
+    "estimatedRiver": {
+      "crossings": 9,
+      "model": 54248,
+      "target": 88942
+    }
+  },
+  "synthetic": {
+    "modelId": "synthetic",
+    "modelLabel": "Synthetic demo model (pune_synthetic_demand_v2, p14 supply)",
+    "modelConfig": {
+      "demandModel": "synthetic",
+      "datasetId": "pune_synthetic_demand_v2",
+      "supplyModel": "p14",
+      "syntheticDemand": true
+    },
+    "sourceRun": "repro-20261130-official",
+    "codeRevision": "7e6d8b1",
+    "inputSha256": "41540965b4fb6756f744841102245b89a2529b9c26b54a044c403135f04bd3be",
+    "measurementBasis": "CMP 2008 river screen line (motorised share) and Gunjan Chowk 2017; Sambhaji Bridge model excludes two-wheelers (1 - TW, TW=0.52) to match its non-two-wheeler count.",
+    "available": true,
+    "stale": false,
+    "verdict": "fails_validation",
+    "sites": [
+      {
+        "id": "cmp08_shivaji",
+        "name": "Shivaji Bridge",
+        "role": "calibration",
+        "hour": 18,
+        "count": 7245,
+        "model": 9330
+      },
+      {
+        "id": "cmp08_mhatre",
+        "name": "Mathre (Mhatre) Bridge",
+        "role": "holdout",
+        "hour": 18,
+        "count": 9753,
+        "model": 12401
+      },
+      {
+        "id": "cmp08_shinde",
+        "name": "Shinde Bridge",
+        "role": "calibration",
+        "hour": 18,
+        "count": 4636,
+        "model": 6315
+      },
+      {
+        "id": "cmp08_tilak",
+        "name": "Tilak Bridge",
+        "role": "holdout",
+        "hour": 10,
+        "count": 2070,
+        "model": 4049
+      },
+      {
+        "id": "cmp08_smjoshi",
+        "name": "S. M. Joshi Bridge",
+        "role": "calibration",
+        "hour": 11,
+        "count": 4036,
+        "model": 3265
+      },
+      {
+        "id": "cmp08_sambhaji",
+        "name": "Sambhaji Bridge (Lakdi Pul)",
+        "role": "holdout",
+        "hour": 11,
+        "count": 4251,
+        "model": 4191
+      },
+      {
+        "id": "cmp08_rajaram",
+        "name": "Raja Ram Bridge",
+        "role": "calibration",
+        "hour": 10,
+        "count": 7050,
+        "model": 13670
+      },
+      {
+        "id": "cmp08_sangam",
+        "name": "Sangam Bridge",
+        "role": "calibration",
+        "hour": 19,
+        "count": 15640,
+        "model": 18562
+      },
+      {
+        "id": "cmp08_yerwada_ambedkar",
+        "name": "Yerwada Bridge (14,240 veh, 18-19 h) + Ambedkar Bridge (6,000 veh, 19-20 h)",
+        "role": "holdout",
+        "hour": 18,
+        "count": 19143,
+        "model": 33749
+      },
+      {
+        "id": "cmp08_wadia_rob",
+        "name": "ROB at Wadia College",
+        "role": "calibration",
+        "hour": 11,
+        "count": 4454,
+        "model": 10575
+      },
+      {
+        "id": "cmp08_rangehill_rub",
+        "name": "RUB at Range Hill Road",
+        "role": "holdout",
+        "hour": 16,
+        "count": 1611,
+        "model": 2267
+      },
+      {
+        "id": "cmp08_sancheti_rob",
+        "name": "ROB near Sancheti Hospital",
+        "role": "calibration",
+        "hour": 19,
+        "count": 6255,
+        "model": 22499
+      },
+      {
+        "id": "gunjan17_09",
+        "name": "Nagar Road at Gunjan Chowk",
+        "role": "holdout",
+        "hour": 9,
+        "count": 10034,
+        "model": 15483
+      },
+      {
+        "id": "gunjan17_14",
+        "name": "Nagar Road at Gunjan Chowk",
+        "role": "holdout",
+        "hour": 14,
+        "count": 6581,
+        "model": 10498
+      },
+      {
+        "id": "gunjan17_19",
+        "name": "Nagar Road at Gunjan Chowk",
+        "role": "holdout",
+        "hour": 19,
+        "count": 9460,
+        "model": 14682
+      }
+    ],
+    "river": {
+      "crossings": 9,
+      "model": 105532,
+      "count": 73824,
+      "pct": 0.429508
+    },
+    "summary": {
+      "n": 15,
+      "gehAll": 1,
+      "gehCalibration": 0,
+      "nCalibration": 7,
+      "gehHoldout": 1,
+      "nHoldout": 8,
+      "flowOk": 1,
+      "meanGeh": 43.77,
+      "riverPct": 0.429508
+    },
+    "estimatedSites": [
+      {
+        "id": "cmp08_shivaji",
+        "role": "calibration",
+        "hour": 18,
+        "target": 7503,
+        "model": 9330
+      },
+      {
+        "id": "cmp08_mhatre",
+        "role": "holdout",
+        "hour": 18,
+        "target": 9152,
+        "model": 12401
+      },
+      {
+        "id": "cmp08_shinde",
+        "role": "calibration",
+        "hour": 18,
+        "target": 5662,
+        "model": 6315
+      },
+      {
+        "id": "cmp08_tilak",
+        "role": "holdout",
+        "hour": 10,
+        "target": 5440,
+        "model": 4049
+      },
+      {
+        "id": "cmp08_smjoshi",
+        "role": "calibration",
+        "hour": 11,
+        "target": 5875,
+        "model": 3265
+      },
+      {
+        "id": "cmp08_sambhaji",
+        "role": "holdout",
+        "hour": 11,
+        "target": 5707,
+        "model": 8732
+      },
+      {
+        "id": "cmp08_rajaram",
+        "role": "calibration",
+        "hour": 10,
+        "target": 7743,
+        "model": 13670
+      },
+      {
+        "id": "cmp08_sangam",
+        "role": "calibration",
+        "hour": 19,
+        "target": 20166,
+        "model": 18562
+      },
+      {
+        "id": "cmp08_yerwada_ambedkar",
+        "role": "holdout",
+        "hour": 18,
+        "target": 21694,
+        "model": 33749
+      },
+      {
+        "id": "cmp08_sancheti_rob",
+        "role": "calibration",
+        "hour": 19,
+        "target": 16025,
+        "model": 22499
+      }
+    ],
+    "estimatedRiver": {
+      "crossings": 9,
+      "model": 110073,
+      "target": 88942
+    }
+  },
+  "tuned": null
+}

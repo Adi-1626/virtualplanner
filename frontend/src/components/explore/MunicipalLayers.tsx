@@ -4,6 +4,7 @@ import { infraApi, type InfraCatalogue, type InfraLayer } from '../../lib/infraA
 import { inspectorRows, orderLayers, colorOf, featuresText } from './municipalModel';
 import { setMuniLayerVisible, useMuniStore } from './municipalOverlay';
 import { ErrorNotice } from '../ui/ErrorNotice';
+import { userErrorText } from '../../lib/errorCatalogue';
 
 /**
  * Explore layer-tree groups "Municipal infrastructure (PMC via OpenCity)" and "Buildings (OSM + Microsoft + Google)",
@@ -45,8 +46,9 @@ const LayerRow: React.FC<{ l: InfraLayer }> = ({ l }) => {
 export const MunicipalLayerGroups: React.FC = () => {
   const { cat, error, retry } = useInfraCatalogue();
   if (error) return (
-    <p className="text-meta text-fail" role="status" data-testid="explore-muni-error">Municipal layers could not be loaded: {error}{' '}
-      <button type="button" className="uos-link" onClick={retry}>Retry</button></p>
+    <div data-testid="explore-muni-error">
+      <ErrorNotice prefix="Municipal layers could not be loaded." message={userErrorText(error, 'load')} context="load" onRetry={retry} />
+    </div>
   );
   if (!cat) return <p className="text-meta text-text-3">Loading municipal layers…</p>;
   if (!cat.index.available) return <p className="text-meta text-text-3" data-testid="explore-muni-unavailable">Municipal infrastructure: not available ({cat.index.reason}).</p>;

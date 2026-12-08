@@ -34,6 +34,8 @@ import { DeltaKpi, DeltaRows, ProposalBadge } from './ScenarioDeltaTable';
 import { useCameraHeading } from '../hooks/useCameraHeading';
 import { CapacityStretchCard, LaneInsightCard } from './LaneBottleneckCard';
 import { ComparisonHourNote, EvidenceTag, ResultHeading } from './simulate/SimulatePieces';
+import { EmptyRoadDiagnostic, type DiagnosticFixAction } from './simulate/EmptyRoadDiagnostic';
+import { simulationRoads } from '../engine/streetDesign/network';
 import { JunctionCompareCard } from './JunctionCompareCard';
 import { ComparisonTablesView } from './simulate/ComparisonTablesView';
 import { baselineSaveLabel, baselineScenarioWarning, type BaselineScenarioInfo } from './simulate/baselineScenario';
@@ -108,6 +110,20 @@ export const UnderstandView: React.FC<{ sim: SimulationModeState; goImprove: () 
   const hour = sim.analysis.hour ?? sim.timeOfDay.hour;
   const period = DAY_PERIODS.find(p => p.id === periodOfHour(hour))?.label ?? hourLabel(hour);
   const suggestions = improvementsFor(r, sim.section?.roadIds ?? sim.seedRoadIds, null);
+  const primarySeedId = sim.seedRoadIds[0];
+  const allRoads = primarySeedId ? simulationRoads(engineInstance.objects.getAll(), engineInstance.scenarios.getActiveScenarioId()) : [];
+  const seedRoad = primarySeedId ? allRoads.find(x => x.id === primarySeedId) : undefined;
+  const sectionVph = r.totalVph;
+  const handleDiagnosticFix = (action: DiagnosticFixAction, id: string) => {
+    if (action === 'open_design') engineInstance.editInBuild([id], seedRoad?.coordinates[0] ?? [0, 0, 0]);
+    else if (action === 'rerun_analysis') void engineInstance.simMode.runAnalysis();
+    else if (action === 'rerun_comparison') void engineInstance.simMode.runComparison();
+    else if (action === 'select_road') engineInstance.simMode.selectRoad(id, false);
+    else if (action === 'enable_city_rerouting') {
+      if (!engineInstance.simMode.useSyntheticDemand) engineInstance.simMode.setSyntheticDemand(true);
+      engineInstance.simMode.setCityRerouting(true);
+    }
+  };
   return (
     <div className="space-y-5">
       {/* Outside the dimmed result, so the notice itself keeps full contrast */}
@@ -116,8 +132,25 @@ export const UnderstandView: React.FC<{ sim: SimulationModeState; goImprove: () 
           The network changed since this result. It is being re-run on the edited roads.
         </p>
       )}
+      {sim.analysis.areaGrowthNote && (
+        <p role="status" data-testid="analysis-area-growth-note" className="rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+          {sim.analysis.areaGrowthNote}
+        </p>
+      )}
     <div className={`space-y-5 ${stale ? 'opacity-60' : ''}`} data-testid="understand-view">
       <StatusHeader r={r} when={`${period} · ${hourLabel(hour)} ${sim.timeOfDay.day}`} badges={<DataBadges r={r} proposal={sim.comparison.showingProposal} />} />
+      {primarySeedId && sectionVph < 50 && (
+        <EmptyRoadDiagnostic
+          sim={sim}
+          roadId={primarySeedId}
+          road={seedRoad}
+          allRoads={allRoads}
+          volumeVph={sectionVph}
+          addedRoadIds={new Set(engineInstance.simMode.scenarioDelta().added.map(x => x.id))}
+          baselineAreaRoadIds={engineInstance.simMode.getBaselineAreaRoadIds()}
+          onFix={handleDiagnosticFix}
+        />
+      )}
       <WorstKpis r={r} />
       <DirectionsGrid r={r} heading={heading} focus={sim.directionFocus} actions={actions} />
       <CapacityStretchCard r={r} onShow={ids => engineInstance.highlightRoads(ids, 'binding')} />
@@ -461,6 +494,7 @@ const ComparisonView: React.FC<{ c: ComparisonResult; overlay: string; sim: Simu
         <div className="flex items-center gap-2 flex-wrap">
           <Chip tone={v.tone} icon={v.icon} size="md" testId="verdict">{v.label}</Chip>
           <Chip tone={c.confidence.level === 'low' ? 'warn' : c.confidence.level === 'high' ? 'good' : 'neutral'} testId="confidence" title={c.confidence.text}>Confidence: {c.confidence.level}</Chip>
+          {c.caveats.some(x => /city-level re-routing/i.test(x)) && <Chip tone="warn" testId="city-rerouting-badge">City-level re-routing (experimental)</Chip>}
           {sim.length > 0 && <Chip tone={agreeing === sim.length ? 'neutral' : 'warn'} title={`Simulated changes of 5% or more: ${agreeing} of ${sim.length} show the same direction in every run`}>{agreeing} of {sim.length} changes over 5% seen in every run</Chip>}
         </div>
         <div className="grid grid-cols-3 gap-1.5" data-testid="verdict-levels">
@@ -474,6 +508,12 @@ const ComparisonView: React.FC<{ c: ComparisonResult; overlay: string; sim: Simu
         <p className="text-xs text-slate-300 leading-snug">{c.verdict.summary}</p>
         <InfoToggle label="About the confidence"><p>{c.confidence.text}</p></InfoToggle>
       </div>
+      {c.caveats.filter(x => x.includes('beyond the existing city') || x.includes('City-level re-routing')).map((x, i) => (
+        <p key={i} role="status" data-testid="comparison-area-growth-caveat" className="rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-200 flex items-start gap-2">
+          <AlertTriangle size={14} className="shrink-0 mt-0.5" aria-hidden />
+          <span>{x}</span>
+        </p>
+      ))}
       <div className="grid grid-cols-2 gap-1.5" data-testid="delta-kpis">
         {kpis.map(d => <DeltaKpi key={d.label} d={d} label={LEVEL_KPI[d.label]} />)}
       </div>

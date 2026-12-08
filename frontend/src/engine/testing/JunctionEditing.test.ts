@@ -10,7 +10,7 @@
  *  - An edit is a Build edit: it changes the network key, the analysis
  *    re-runs, and Undo gives back the identical network and the kept result.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import type { RoadObject, RoadClassification, JunctionObject } from '../objects/types';
@@ -339,13 +339,21 @@ describe('the engine honours a junction edit', () => {
 
 // ── Build edit → network key → recompute → undo ────────────────────────────
 
+function stubSync(om: ObjectManager) {
+  for (const k of ['syncPost', 'syncPostMultiple', 'syncDelete', 'syncDeleteMultiple', 'syncChanges'] as const) {
+    vi.spyOn(om as any, k).mockResolvedValue(undefined);
+  }
+  return om;
+}
+
 describe('a junction edit is a Build edit: key change, re-run, comparison, undo', () => {
   let om: ObjectManager, history: HistoryManager;
   beforeEach(() => {
-    om = new ObjectManager();
+    om = stubSync(new ObjectManager());
     om.addMultiple(structuredClone(fx.roads), true);
     history = new HistoryManager(om);
   });
+  afterEach(() => vi.restoreAllMocks());
   const junctionObjs = () => om.getAll().filter((o): o is JunctionObject => o.type === 'junction');
   const content = () => JSON.stringify(om.getAll().map(o => { const { createdAt: _c, updatedAt: _u, ...rest } = o as unknown as Record<string, unknown>; void _c; void _u; return rest; }).sort((a, b) => String(a.id) < String(b.id) ? -1 : 1));
 
@@ -731,8 +739,9 @@ describe('the editor starts from exactly what the simulation ran; applying it un
 });
 
 describe('a no-op Apply through the whole analysis: same numbers', () => {
+  afterEach(() => vi.restoreAllMocks());
   it('apply the unchanged starting plan → new network key, the analysis re-runs → identical results; a changed green → different results', async () => {
-    const om = new ObjectManager();
+    const om = stubSync(new ObjectManager());
     om.addMultiple(structuredClone(fx.roads), true);
     const history = new HistoryManager(om);
     const junctionObjs = () => om.getAll().filter((o): o is JunctionObject => o.type === 'junction');

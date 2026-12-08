@@ -106,7 +106,7 @@ def process(raw: Path, years: list[int], version: str) -> Path:
     cells = cells_for_bbox()
     csv_path = out / "pune_cells_daily.csv"
     inputs, n, missing, annual = [], 0, 0, {}
-    with open(csv_path, "w", newline="") as fh:
+    with open(csv_path, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["date", "cell_lon", "cell_lat", "rain_mm"])
         for y in years:
@@ -127,10 +127,10 @@ def process(raw: Path, years: list[int], version: str) -> Path:
         feats.append({"type": "Feature", "properties": {"cell_lon": lon, "cell_lat": lat, "resolution_deg": STEP},
                       "geometry": {"type": "Polygon", "coordinates": [[[lon - h, lat - h], [lon + h, lat - h], [lon + h, lat + h], [lon - h, lat + h], [lon - h, lat - h]]]}})
     gj = out / "pune_cells.geojson"
-    gj.write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
+    gj.write_text(json.dumps({"type": "FeatureCollection", "features": feats}), encoding="utf-8")
     ann = out / "pune_cells_annual_totals.csv"
     suspect = flag_suspect_years(annual)
-    with open(ann, "w", newline="") as fh:
+    with open(ann, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["year", "cell_lon", "cell_lat", "annual_mm", "qa_flag"])
         for (y, lon, lat), v in sorted(annual.items()):

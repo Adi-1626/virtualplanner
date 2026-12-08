@@ -132,25 +132,6 @@ export const SD = {
   busLaneRowMinM: v(30, 'm', 'USDG', 'BRT lanes ("Dedicated bus lanes are recommended on roads with ROW 30m and above")', '12'),
   busLaneTwoWayMinM: v(7, 'm', 'USDG', 'BRT lanes ("min 7 m undivided for 2 way bus flow")', '12'),
 
-  // ── #4 Streetlights and street trees ─────────────────────────────────────
-  lightPathHeightMin: v(4.5, 'm', 'IRC86', '§5.8 Table 5.6 (footpath or cycle track < 5 m: pole 4.5–6.0 m, spacing 12–16 m)', '16'),
-  lightPathHeightMax: v(6.0, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightPathSpacingMin: v(12, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightPathSpacingMax: v(16, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightSmallHeightMin: v(8, 'm', 'IRC86', '§5.8 Table 5.6 (RoW ≤ 9 m: pole 8–10 m, spacing 25–27 m)', '16'),
-  lightSmallHeightMax: v(10, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightSmallSpacingMin: v(25, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightSmallSpacingMax: v(27, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightLargeHeightMin: v(10, 'm', 'IRC86', '§5.8 Table 5.6 (RoW > 9 m: pole 10–12 m, spacing 30–33 m)', '16'),
-  lightLargeHeightMax: v(12, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightLargeSpacingMin: v(30, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightLargeSpacingMax: v(33, 'm', 'IRC86', '§5.8 Table 5.6', '16'),
-  lightMaxPoleM: v(12, 'm', 'IRC86', '§5.8 ("Poles shall be no higher than 12 m")', '16'),
-  lightSingleRowStreetM: v(12, 'm', 'IRC86', '§5.8 ("A single row of light posts is generally sufficient for streets up to 12 m wide")', '16'),
-  treePitM: v(1.0, 'm', 'IRC86', '§5.1.10 ("Tree pits, with a minimum dimension of 1 m x 1 m")', '11'),
-  treeCanopyClearanceM: v(3.0, 'm', 'IRC86', '§5.1.10 ("Canopy of trees shall have a minimum clearance of 3 m from the surface of the footpath")', '11'),
-  treeSpacingM: v(8, 'm', null, 'street-tree spacing: no value in the texts read (IRC:86 asks for a "continuous tree line")', '', 'assumed'),
-
   // ── #7 Roundabouts ───────────────────────────────────────────────────────
   rbUrbanSingleMinM: v(28, 'm', 'IRC65', '§6.1.1 Table 6.1 (urban single-lane ICD 28–40 m, CCW 12–8 m; ≤ 4 arms at 90°)', '13'),
   rbUrbanSingleMaxM: v(40, 'm', 'IRC65', '§6.1.1 Table 6.1', '13'),

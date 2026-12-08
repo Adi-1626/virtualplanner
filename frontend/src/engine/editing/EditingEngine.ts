@@ -96,7 +96,7 @@ const NEW_OBJECT_LABEL: Partial<Record<EditingMode, string>> = {
   draw_road: 'road', draw_building: 'building', draw_junction: 'junction', draw_flyover: 'flyover',
   draw_metro: 'metro line', draw_metro_flyover: 'double-deck', place_station: 'station', draw_utility: 'utility line',
   draw_zone: 'demand zone', draw_gateway: 'gateway', draw_underground: 'underground alignment',
-  place_crossing: 'pedestrian crossing', place_bus_stop: 'bus stop', place_roadside: 'roadside run', place_roundabout: 'roundabout', draw_path: 'path',
+  place_crossing: 'pedestrian crossing', place_bus_stop: 'bus stop', place_roundabout: 'roundabout', draw_path: 'path',
 };
 
 export type EditingMode = 'select' | 'draw_road' | 'draw_building' | 'draw_junction' | 'draw_utility' | 'draw_flyover' | 'draw_metro' | 'place_station' | 'import_osm' | 'draw_zone' | 'draw_gateway' | 'draw_metro_flyover' | 'draw_underground'
@@ -421,7 +421,7 @@ export class EditingEngine {
   /** Tools that complete on a single click rather than a double-click. */
   public isSingleClickMode(mode: EditingMode = this.activeMode): boolean {
     return mode === 'draw_junction' || mode === 'place_station' || mode === 'draw_gateway' || mode === 'brush_junction_control'
-      || mode === 'place_crossing' || mode === 'place_bus_stop' || mode === 'place_roadside' || mode === 'place_roundabout';
+      || mode === 'place_crossing' || mode === 'place_bus_stop' || mode === 'place_roundabout';
   }
 
   public clearDrawing() {
@@ -880,7 +880,7 @@ export class EditingEngine {
     if (found.length === 0) return found;
     const roads = found.map(f => f.road);
     this.historyManager.recordDelete(roads, `Remove ${roads.length} OSM ways vehicles cannot use`);
-    this.objectManager.deleteMultiple(roads);
+    this.objectManager.deleteMultiple(roads, false, true, { allowBase: true });
     return found;
   }
 
@@ -996,8 +996,7 @@ export class EditingEngine {
     const mode = this.activeMode;
     const label = NEW_OBJECT_LABEL[mode] ?? mode.replace(/^draw_|^place_/, '').replace(/_/g, ' ');
     const kind = mode === 'draw_road' ? ROAD_CLASS_NAME[this.roadClass] ?? 'road'
-      : mode === 'draw_flyover' ? `${this.roadClass === 'highway' ? 'highway' : this.roadClass} flyover`
-      : mode === 'place_roadside' ? (this.streetSettings.roadsideKind === 'streetlight' ? 'streetlights' : 'street trees') : label;
+      : mode === 'draw_flyover' ? `${this.roadClass === 'highway' ? 'highway' : this.roadClass} flyover` : label;
     const visible = filterObjectsForScenario(this.objectManager.getAll(), scenarioId);
     const streets: NamedLine[] = [];
     for (const o of visible) {
@@ -1028,6 +1027,8 @@ export class EditingEngine {
       this.clearDrawing();
       return;
     }
+
+    this.objectManager.batchSaves(() => {
     if (isStreetToolMode(this.activeMode)) {
       newObj = placeStreetElement(this.activeMode, this.drawingPoints, this.streetSettings,
         { objects: filterObjectsForScenario(this.objectManager.getAll(), scenarioId), junctionAt: this.junctionFinder ?? undefined },
@@ -1422,6 +1423,7 @@ export class EditingEngine {
       this.objectManager.add(newObj);
       this.lastAddedId = newObj.id;
     }
+    });
 
     // Tools stay active after finishing so several objects can be drawn in a
     // row; Esc or the Select tool exits.
@@ -1538,7 +1540,7 @@ export class EditingEngine {
         const objsToDelete = allObjects.filter(obj => this.isObjectInArea(obj, area));
         if (objsToDelete.length > 0) {
           this.historyManager?.recordDelete?.(objsToDelete, `Delete infrastructure in "${area.name}"`);
-          this.objectManager.deleteMultiple(objsToDelete);
+          this.objectManager.deleteMultiple(objsToDelete, false, true, { allowBase: true });
         }
       }
 
@@ -1873,7 +1875,7 @@ export class EditingEngine {
 
   /** Removes pieces a whole way has replaced (not a deletion by the user, and not an undo step). */
   private removeReplacedPieces(pieces: readonly RoadObject[]) {
-    if (pieces.length) this.objectManager.deleteMultiple([...pieces], false, false);
+    if (pieces.length) this.objectManager.deleteMultiple([...pieces], false, false, { allowBase: true });
   }
 
   /** Adds the local extract's roads in `boxes` that the project is missing; resolves once saved. */

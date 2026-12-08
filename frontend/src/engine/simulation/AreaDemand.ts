@@ -126,7 +126,7 @@ const distM = (a: readonly number[], b: readonly number[]) =>
 
 /** Where roads cross the area's edge, with their lanes and class-typical flows. */
 export function cordonOf(area: StudyArea, roads: ReadonlyMap<string, DrivableObject>, calibrated?: { flows: CalibratedEdgeFlows | null; period: string },
-  estimated?: { model: EstimatedTrafficModel | null; hour: number; edgeScale?: number }): CordonPoint[] {
+  estimated?: { model: EstimatedTrafficModel | null; hour: number; edgeScale?: number }, newRoads?: ReadonlySet<string>): CordonPoint[] {
   const net = area.network;
   // City-wide estimated flow on one directed link at the period's reference hour (null without the model)
   const est = (e: { roadId: string; fromNodeId: string; toNodeId: string }, at: readonly number[]): number | null => {
@@ -159,7 +159,9 @@ export function cordonOf(area: StudyArea, roads: ReadonlyMap<string, DrivableObj
         const lanes = Math.max(1, e.lanes || 1);
         const cal = calibrated ? calibratedLinkFlow(calibrated.flows, calibrated.period, id, node.coordinates) : null;
         const es = cal === null ? est(e, node.coordinates) : null;
-        const vph = cal ?? es ?? lanes * edgeFlowPerLane(roads.get(e.roadId));
+        // A road the proposal builds carries no traffic of its own across the edge: it has no count, no estimate and no
+        // demand behind it; trips reach it through the assignment (class-typical flow here was traffic invented for it)
+        const vph = newRoads?.has(e.roadId) ? 0 : cal ?? es ?? lanes * edgeFlowPerLane(roads.get(e.roadId));
         if (cal !== null) usedCalibrated = true;
         if (es !== null) usedEstimated = true;
         if (dir === 'in') { inLanes += lanes; inVph += vph; } else { outLanes += lanes; outVph += vph; }
@@ -198,7 +200,7 @@ export function cordonOf(area: StudyArea, roads: ReadonlyMap<string, DrivableObj
       // The cut road's own link carries the window's flow across the cut (in: this link; out: this link)
       const cal = calibrated ? calibratedLinkFlow(calibrated.flows, calibrated.period, e.id, node.coordinates) : null;
       const es = cal === null ? est(e, node.coordinates) : null;
-      const vph = cal ?? es ?? lanes * edgeFlowPerLane(road);
+      const vph = newRoads?.has(e.roadId) ? 0 : cal ?? es ?? lanes * edgeFlowPerLane(road);
       if (cal !== null) p.flowSource = 'calibrated';
       else if (es !== null && p.flowSource !== 'calibrated') p.flowSource = 'estimated';
       if (dir === 'in') { p.inLanes += lanes; p.inVph += vph; } else { p.outLanes += lanes; p.outVph += vph; }
@@ -297,6 +299,12 @@ export interface AreaDemandOptions {
    * Needs `estimatedTraffic` with zones.
    */
   estimatedLandUse?: boolean;
+  /** M-15 opt-in fix (default false): convert building Activity Profile multi-hour period shares to hourly rates. */
+  activityHourlyFix?: boolean;
+  /** M-24 opt-in fix (default false): conserve through OD flow from cells below 0.5 veh/h instead of dropping them silently. */
+  redistributeSmallThroughCells?: boolean;
+  /** Roads the active proposal builds (scenarioDelta.ts): no class-typical edge flow of their own where they cross the edge. */
+  newRoadIds?: ReadonlySet<string>;
 }
 
 /** Cell size (m) of the estimated land use spread over an area's streets. */
@@ -333,12 +341,12 @@ export function compileAreaDemand(context: SimulationContext, area: StudyArea, r
 
   const b = area.bounds;
   const padLat = 250 / M_PER_DEG_LAT, padLng = padLat / Math.cos((b.minLat + b.maxLat) / 2 * Math.PI / 180);
-  const { origins, destinations } = activityEndpoints(context, { minLng: b.minLng - padLng, maxLng: b.maxLng + padLng, minLat: b.minLat - padLat, maxLat: b.maxLat + padLat });
+  const { origins, destinations } = activityEndpoints(context, { minLng: b.minLng - padLng, maxLng: b.maxLng + padLng, minLat: b.minLat - padLat, maxLat: b.maxLat + padLat }, { activityHourlyFix: options.activityHourlyFix });
   // Edge flows of the estimated traffic are taken at the period's reference hour (09:00 / 19:00, timeOfDay.COUNT_HOURS); the
   // hour factor then scales the plan to the clock hour with the same Pune profile the dataset uses
   const landUseModel = options.estimatedLandUse && options.estimatedTraffic?.zones?.rows?.length ? options.estimatedTraffic : null;
   const cordon = cordonOf(area, roads, options.calibratedEdgeFlows ? { flows: options.calibratedEdgeFlows, period } : undefined,
-    options.estimatedTraffic ? { model: options.estimatedTraffic, hour: period === 'PM_Peak' ? 19 : 9, ...(landUseModel ? { edgeScale: 1 } : {}) } : undefined);
+    options.estimatedTraffic ? { model: options.estimatedTraffic, hour: period === 'PM_Peak' ? 19 : 9, ...(landUseModel ? { edgeScale: 1 } : {}) } : undefined, options.newRoadIds);
   const calibratedPoints = cordon.filter(c => c.flowSource === 'calibrated').length;
   const estimatedPoints = cordon.filter(c => c.flowSource === 'estimated').length;
   if (!cordon.length && !origins.length && !destinations.length) return null;
@@ -525,11 +533,45 @@ export function compileAreaDemand(context: SimulationContext, area: StudyArea, r
     for (let i = 0; i < n; i++) { const s = m[i].reduce((x, y) => x + y, 0); if (s > rows[i]) for (let j = 0; j < n; j++) m[i][j] *= rows[i] / s; }
     for (let j = 0; j < n; j++) { let s = 0; for (let i = 0; i < n; i++) s += m[i][j]; if (s > cols[j]) for (let i = 0; i < n; i++) m[i][j] *= cols[j] / s; }
     const mix = VEHICLE_TYPES.filter(t => t.share > 0);
+    const kept: { i: number; j: number; v: number }[] = [];
+    const tiny: { i: number; j: number; v: number }[] = [];
+    let droppedThroughVph = 0;
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
       const v = m[i][j];
-      if (v < 0.5) continue;
-      components.through += v;
-      for (const t of mix) push(cordon[i].coordinates, cordon[j].coordinates, v * t.share, t.kind, 'through');
+      if (v <= 0) continue;
+      if (v < 0.5) {
+        droppedThroughVph += v;
+        if (options.redistributeSmallThroughCells && v > 1e-6) tiny.push({ i, j, v });
+        continue;
+      }
+      kept.push({ i, j, v });
+    }
+    const keptSum = kept.reduce((s, c) => s + c.v, 0);
+    const conserve = options.redistributeSmallThroughCells === true;
+    if (conserve && kept.length > 0 && keptSum > 0) {
+      const scale = (keptSum + droppedThroughVph) / keptSum;
+      for (const cell of kept) {
+        const scaled = cell.v * scale;
+        components.through += scaled;
+        for (const t of mix) push(cordon[cell.i].coordinates, cordon[cell.j].coordinates, scaled * t.share, t.kind, 'through');
+      }
+      droppedThroughVph = 0;
+    } else if (conserve && tiny.length > 0) {
+      for (const cell of tiny) {
+        components.through += cell.v;
+        for (const t of mix) push(cordon[cell.i].coordinates, cordon[cell.j].coordinates, cell.v * t.share, t.kind, 'through');
+      }
+      droppedThroughVph = 0;
+    } else {
+      for (const cell of kept) {
+        components.through += cell.v;
+        for (const t of mix) push(cordon[cell.i].coordinates, cordon[cell.j].coordinates, cell.v * t.share, t.kind, 'through');
+      }
+    }
+    if (!conserve && droppedThroughVph > 0) {
+      (components as { droppedThroughVph?: number }).droppedThroughVph = droppedThroughVph;
+    } else if (conserve) {
+      (components as { droppedThroughVph?: number }).droppedThroughVph = 0;
     }
   }
   const total = trips.reduce((n, t) => n + t.vehiclesPerHour, 0);

@@ -271,11 +271,16 @@ export abstract class TileBatchRenderer implements SubRenderer {
             attributes.matSlot = new GeometryInstanceAttribute({ componentDatatype: ComponentDatatype.FLOAT, componentsPerAttribute: 1, value: [slot] });
             if (!tileOrigin) tileOrigin = new Cartesian3(mesh.positions[0], mesh.positions[1], mesh.positions[2]);
           }
-          list.push(new GeometryInstance({
-            geometry: CesiumAdapter.buildGeometry(realistic ? realisticMesh(mesh) : mesh),
-            attributes: attributes as ConstructorParameters<typeof GeometryInstance>[0]['attributes'],
-            id
-          }));
+          try {
+            const geometry = CesiumAdapter.buildGeometry(realistic ? realisticMesh(mesh) : mesh);
+            list.push(new GeometryInstance({
+              geometry,
+              attributes: attributes as ConstructorParameters<typeof GeometryInstance>[0]['attributes'],
+              id
+            }));
+          } catch (err) {
+            console.warn(`[TileBatchRenderer] Skipping invalid mesh for ${id} (${layer}):`, err);
+          }
         });
       }
 

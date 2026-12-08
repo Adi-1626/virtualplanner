@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   afterFailure, baseMapLabel, baseMapNotice, createTileHealth, getBaseMapState, groundColorFor, initialBaseMap,
   installBaseMapFallback, watchTileHealth, OSM_MAX_LEVEL, OSM_TILE_URL, setBaseMapState, type BaseMapState,
+  sortIonModels, selectPreferredIonModel, readBaseMapPref, writeBaseMapPref, BASE_MAP_PREF_KEY,
 } from '../../lib/baseMap';
 
 const hex = (c: string) => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
@@ -81,7 +82,7 @@ describe('base map fallback controller', () => {
 
   it('ion fails (401) → switches the picker once to OSM and says so', () => {
     const t = setup(true);
-    expect(getBaseMapState()).toEqual({ source: 'ion', reason: null });
+    expect(getBaseMapState()).toEqual({ source: 'ion', reason: null, providerName: 'Bing Maps Aerial' });
     t.first.fail({ statusCode: 401 });
     expect(t.picker.selectedImagery).toBe(t.osm);
     expect(getBaseMapState()).toEqual({ source: 'osm', reason: 'ion-failed' });
@@ -133,6 +134,21 @@ describe('base map fallback controller', () => {
     expect(getBaseMapState().source).toBe('ion');
     expect(t.globe.showGroundAtmosphere).toBe(true);
   });
+
+  it('offline mode immediately selects plain ground without issuing network tile requests', () => {
+    expect(initialBaseMap(true, false)).toEqual({ source: 'none', reason: 'offline' });
+    expect(baseMapNotice({ source: 'none', reason: 'offline' })).toMatch(/Offline: base map unavailable/i);
+    const ion = { name: 'Bing Maps Aerial' }, osm = { name: 'OpenStreetMap' };
+    const first = layer();
+    const layers = { length: 1, get: () => first, layerAdded: { addEventListener: () => () => {} } };
+    const picker = { selectedImagery: osm as unknown };
+    const globe = { showGroundAtmosphere: true };
+    const notify = vi.fn();
+    installBaseMapFallback({ layers, picker, ionModels: [ion], osmModel: osm, hasIonToken: true, globe, notify, online: false });
+    expect(getBaseMapState()).toEqual({ source: 'none', reason: 'offline' });
+    expect(picker.selectedImagery).toBeUndefined();
+    expect(globe.showGroundAtmosphere).toBe(false);
+  });
 });
 
 describe('watchTileHealth', () => {
@@ -168,5 +184,42 @@ describe('watchTileHealth', () => {
     await out;
     p.fail(500);
     expect(gone).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Google Maps Satellite is the preferred imagery', () => {
+  // Cesium 1.143's ion models, in the order createDefaultImageryProviderViewModels returns them
+  const ion = ['Bing Maps Aerial', 'Bing Maps Aerial with Labels', 'Bing Maps Roads', 'Google Maps Satellite',
+    'Google Maps Satellite with Labels', 'Google Maps Roadmap', 'Sentinel-2', 'Blue Marble'].map(name => ({ name }));
+  it('sorts Google Maps Satellite first and picks it by default', () => {
+    expect(sortIonModels(ion).map(m => m.name).slice(0, 3)).toEqual(['Google Maps Satellite', 'Google Maps Satellite with Labels', 'Bing Maps Aerial']);
+    expect(selectPreferredIonModel(ion)!.name).toBe('Google Maps Satellite');
+    expect(selectPreferredIonModel([])).toBeUndefined();
+  });
+  it('labels the active ion provider by name', () => {
+    expect(baseMapLabel({ source: 'ion', reason: null, providerName: 'Google Maps Satellite' })).toBe('Google Maps Satellite (Cesium ion)');
+  });
+  it("remembers only the user's own pick: an automatic fallback does not overwrite it", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } });
+    try {
+      const google = { name: 'Google Maps Satellite' }, osm = { name: 'OpenStreetMap' };
+      const fns: ((e: unknown) => void)[] = [];
+      const first = { isBaseLayer: () => true, errorEvent: { addEventListener: (f: (e: unknown) => void) => { fns.push(f); } } };
+      const layers = { length: 1, get: () => first, layerAdded: { addEventListener: () => () => {} } };
+      // The picker notifies like Cesium's knockout observable does: synchronously, on every assignment
+      let selected: unknown = google;
+      const seen: boolean[] = [];
+      const picker = { get selectedImagery() { return selected; }, set selectedImagery(m: unknown) { selected = m; const user = ctl.pickerChanged(m); seen.push(user); if (user) writeBaseMapPref((m as { name: string }).name); } };
+      const ctl = installBaseMapFallback({ layers, picker, ionModels: [google], osmModel: osm, hasIonToken: true, globe: { showGroundAtmosphere: true }, notify: vi.fn() });
+      picker.selectedImagery = google; // the user picks Google
+      expect(readBaseMapPref()).toBe('Google Maps Satellite');
+      fns.forEach(f => f({ statusCode: 403 })); // ion fails -> fallback to OSM
+      expect(selected).toBe(osm);
+      expect(seen).toEqual([true, false]);
+      expect(store.get(BASE_MAP_PREF_KEY)).toBe('Google Maps Satellite');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -237,10 +237,11 @@ const sectionSpeed = (r: RoadAnalysisResult) => {
 };
 const mean = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 
-export function compareAnalyses(before: AnalysisOutput, after: AnalysisOutput, roads: { before: ReadonlyMap<string, DrivableObject>; after: ReadonlyMap<string, DrivableObject> }, demand: { before: number; after: number }, inputs?: { before: RunInputs; after: RunInputs; newDemand?: boolean }, demandByClass?: { kind: string; vph: number }[], opts?: { closedRoadNames?: string[] }): ComparisonResult {
+export function compareAnalyses(before: AnalysisOutput, after: AnalysisOutput, roads: { before: ReadonlyMap<string, DrivableObject>; after: ReadonlyMap<string, DrivableObject> }, demand: { before: number; after: number }, inputs?: { before: RunInputs; after: RunInputs; newDemand?: boolean }, demandByClass?: { kind: string; vph: number }[], opts?: { closedRoadNames?: string[]; cityRecut?: boolean }): ComparisonResult {
   const a = before.result, b = after.result;
   const inputCheck = inputs ? checkRunInputs(inputs.before, inputs.after, inputs.newDemand) : undefined;
-  const kind = Math.abs(demand.before - demand.after) > 0.5 ? 'development' : 'infrastructure';
+  // cityRecut: the city zone OD is the same; only the area's cut of it moved with the city routes (an infrastructure change)
+  const kind = !opts?.cityRecut && Math.abs(demand.before - demand.after) > 0.5 ? 'development' : 'infrastructure';
   const sameSeeds = a.perSeed.length === b.perSeed.length && a.perSeed.every((s, i) => s.seed === b.perSeed[i].seed);
   const seeds = (pick: (s: RoadAnalysisResult['perSeed'][number]) => number | null) => sameSeeds ? { before: a.perSeed.map(pick), after: b.perSeed.map(pick) } : undefined;
   const closedName = opts?.closedRoadNames?.length ? opts.closedRoadNames.join(' and ') : null;
@@ -349,6 +350,7 @@ export function compareAnalyses(before: AnalysisOutput, after: AnalysisOutput, r
     const i = inputCheck.before;
     caveats.push(`Frozen inputs of both runs: demand ${i.trips} trips (${Math.round(i.plannedVph)} veh/h before the hour factor), ${i.hour}:00${i.day ? ` ${i.day}` : ''}, seeds ${i.seeds.join(', ')}, ${i.warmupS !== undefined ? `warm-up ${i.warmupS} s, ` : ''}measured ${i.measureS} s${i.signalTiming ? `, signal timing ${i.signalTiming}` : ''}${i.signalSource ? `, signals ${i.signalSource}` : ''}${i.networkCorrections !== undefined ? `, network corrections ${i.networkCorrections ? 'on' : 'off'}` : ''}.`);
   }
+  if (opts?.cityRecut) caveats.unshift(`City-level re-routing (scenario-aware city network, SYNTHETIC demand): the city's zone OD is the existing city's, unchanged; the city routes were recomputed on the proposal's roads, so the traffic crossing this study area went from ${Math.round(demand.before).toLocaleString()} to ${Math.round(demand.after).toLocaleString()} veh/h. Those trips were not created by the proposal: they moved here from routes elsewhere in the city, which this area's figures do not show.`);
   if (kind === 'development') caveats.push(`Land use changed too: demand went from ${Math.round(demand.before).toLocaleString()} to ${Math.round(demand.after).toLocaleString()} veh/h, so differences mix the new demand with any road changes.`);
   if (!inputCheck || inputCheck.matched) caveats.push(`Both analyses use the same demand, hour and ${nSeeds} seed${nSeeds === 1 ? '' : 's'}; drivers are re-routed on the proposal by the area assignment. Differences under 5% (3% for neighbourhood trip time, trips completed and the share that got through; 10% for junction delay; 1% for area travel time) are shown as no change, and a simulated change counts only if every seed shows it.`);
   if (after.unroutedVph > before.unroutedVph + 1) caveats.push(`${Math.round(after.unroutedVph - before.unroutedVph).toLocaleString()} veh/h more can no longer reach their destination: the change cuts a route.`);

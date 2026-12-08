@@ -1,0 +1,38 @@
+{
+  "registry_version": 1,
+  "comment": "The ONLY place that names the dataset release a checkout should use. A data change = a new release version + a reviewed change to this file. Approved releases are immutable: never edit a published releases/<version>.json; publish a new version instead.",
+  "current_release": "2026.12.0",
+  "releases": [
+    {
+      "version": "2026.12.0",
+      "manifest": "releases/2026.12.0.json",
+      "status": "approved",
+      "date": "2026-12-06",
+      "notes": "Initial team baseline: full runtime bundle of the working app (RUNTIME_DATA_MANIFEST \u00a78, 61 files). Seed = SQLite backup of scratch-db/app-twincity.db (lineage 1, 20,736 objects).",
+      "approved": "2026-12-08"
+    }
+  ],
+  "sources": {
+    "gdrive": {
+      "type": "rclone-drive",
+      "description": "Private shared Google Drive folder 'UrbanOS-Data'. Each teammate signs in with their OWN Google account (read-only scope); access is controlled by the folder's sharing list, never by a public link.",
+      "remote_name": "urbanos-gdrive",
+      "folder_id": "1hV1xMWAWEKZcs7PrAur-ZAgqTWAm7ZJ7",
+      "folder_id_help": "Maintainer: open the shared folder in drive.google.com; the ID is the last part of the URL (https://drive.google.com/drive/folders/<ID>). The ID is not a secret: only people the folder is shared with can read it.",
+      "releases_path": "releases",
+      "scope": "drive.readonly"
+    }
+  },
+  "default_source": "gdrive",
+  "tools": {
+    "rclone": {
+      "version": "1.76.0",
+      "windows-amd64": {
+        "url": "https://downloads.rclone.org/v1.76.0/rclone-v1.76.0-windows-amd64.zip",
+        "bytes": 32193987,
+        "sha256": "8b4fd2737ade4e70c057ef4a49deb7cffe94b0fb9d7587c189d149823f21a1dc",
+        "member": "rclone-v1.76.0-windows-amd64/rclone.exe"
+      }
+    }
+  }
+}

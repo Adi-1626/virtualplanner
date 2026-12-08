@@ -20,6 +20,7 @@ import { MunicipalInspector, MunicipalLayerGroups } from '../../components/explo
 import { useMuniStore } from '../../components/explore/municipalOverlay';
 import { VisualStyleControl } from '../../components/VisualStyleControl';
 import { baseMapLabel, getBaseMapState, onBaseMapState } from '../../lib/baseMap';
+import { cesiumIonToken } from '../../lib/cesiumToken';
 
 function useLayers(): Layer[] {
   const [layers, setLayers] = useState<Layer[]>(() => engineInstance.layers.getAll());
@@ -48,6 +49,7 @@ const LayerTree: React.FC<{ proposals: number }> = ({ proposals }) => {
   const groups = groupLayers(layers);
   // The base map row names the source that is actually drawn (ion satellite, the OSM fallback, or none)
   const baseMap = useSyncExternalStore(onBaseMapState, getBaseMapState);
+  const terrainLoading = useSyncExternalStore(engineInstance.onTerrainLoadingChange, engineInstance.isTerrainLoading);
   return (
     <div className="space-y-3" data-testid="explore-layer-tree">
       <VisualStyleControl />
@@ -56,8 +58,10 @@ const LayerTree: React.FC<{ proposals: number }> = ({ proposals }) => {
           <h4 className="text-meta font-semibold uppercase tracking-wide text-text-3 mb-0.5">{g.label}</h4>
           <ul>
             {g.layers.map(l => (
-              <ToggleRow key={l.id} label={l.id === 'satellite' ? baseMapLabel(baseMap) : l.name} on={l.visible} testId={`explore-layer-${l.id}`} onToggle={() => engineInstance.layers.setVisibility(l.id, !l.visible)}
-                note={l.id === 'terrain' ? 'needs ion token' : undefined} />
+              <ToggleRow key={l.id} label={l.id === 'satellite' ? baseMapLabel(baseMap) : l.name} on={l.visible}
+                busy={l.id === 'terrain' && terrainLoading}
+                testId={`explore-layer-${l.id}`} onToggle={() => engineInstance.layers.setVisibility(l.id, !l.visible)}
+                note={l.id === 'terrain' ? (terrainLoading ? 'sampling ground…' : !cesiumIonToken() ? 'needs ion token' : undefined) : l.id === 'osm_metro_ref' ? 'OpenStreetMap' : undefined} />
             ))}
           </ul>
         </section>

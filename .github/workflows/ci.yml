@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, p0, "phase/*"]
+    branches: [main, p0, "phase/*", "improve/*"]
   pull_request:
     branches: [main]
 
@@ -75,11 +75,13 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pytest pytest-asyncio httpx
+          pip install -r requirements-dev.txt
 
       - name: Seed the database
         run: python seed.py
+
+      - name: Verify synthetic demo seed
+        run: python seed.py --demo
 
       - name: Run pytest
         run: pytest -v --tb=short

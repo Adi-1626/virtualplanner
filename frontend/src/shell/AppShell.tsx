@@ -15,6 +15,7 @@ import { IconButton } from '../components/ui/IconButton';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import { useAppMode, useSelectedId } from '../hooks/useAppMode';
 import { engineInstance } from '../engine/TwinCityEngine';
+import { isUserBuilt } from '../engine/objects/builtBy';
 import { TopBar } from './TopBar';
 import { WorkspaceRail } from './WorkspaceRail';
 import { CommandPalette } from './CommandPalette';
@@ -39,7 +40,7 @@ import { MapSymbolTooltip } from '../components/MapSymbolTooltip';
 import { roundTrip } from './roundTrip';
 
 // 'notice': a failed request, shown neutrally with its reference (components/ui/ErrorNotice.tsx, lib/errorCatalogue.ts)
-type Toast = { message: string; type: 'success' | 'error' | 'info' | 'notice'; error?: unknown; context?: ErrorContext; retry?: () => void };
+type Toast = { message: string; type: 'success' | 'error' | 'info' | 'notice'; error?: unknown; context?: ErrorContext; prefix?: string; retry?: () => void };
 
 const CONTEXTS: Record<WorkspaceId, React.FC> = {
   explore: ExploreContext,
@@ -93,7 +94,7 @@ export const AppShell: React.FC<{ trust?: React.ReactNode }> = ({ trust }) => {
       show(type === 'error' ? { message: userErrorText(message, 'load'), type: 'notice' } : { message, type });
     const onErrorToast = (e: Event) => {
       const d = (e as CustomEvent<ErrorToastDetail>).detail;
-      show({ message: '', type: 'notice', error: d.error, context: d.context, retry: d.retry });
+      show({ message: '', type: 'notice', error: d.error, context: d.context, prefix: d.prefix, retry: d.retry });
     };
     window.addEventListener(ERROR_TOAST_EVENT, onErrorToast);
     return () => { if (timeoutId) clearTimeout(timeoutId); delete (window as any).showToast; window.removeEventListener(ERROR_TOAST_EVENT, onErrorToast); };
@@ -144,11 +145,12 @@ export const AppShell: React.FC<{ trust?: React.ReactNode }> = ({ trust }) => {
   }, []);
 
   const cancelDelete = useCallback(() => setPendingDeleteId(null), []);
-  const confirmDelete = useCallback(() => {
-    if (pendingDeleteId && engineInstance.deleteObjectWithHistory(pendingDeleteId)) {
-      (window as any).showToast?.('Deleted. Ctrl+Z to undo.', 'info');
-    }
+  const confirmDelete = useCallback(async () => {
+    const id = pendingDeleteId;
     setPendingDeleteId(null);
+    if (!id || !engineInstance.deleteObjectWithHistory(id, { allowBase: true })) return;
+    const synced = await engineInstance.objects.whenDeleteSettled(id);
+    if (synced) (window as any).showToast?.('Deleted. Ctrl+Z to undo.', 'info');
   }, [pendingDeleteId]);
   const pendingDeleteObj = pendingDeleteId ? engineInstance.objects.getById(pendingDeleteId) : undefined;
 
@@ -214,7 +216,7 @@ export const AppShell: React.FC<{ trust?: React.ReactNode }> = ({ trust }) => {
         {toast && (
           <div className="uos-toast" role="status" aria-live="polite" data-type={toast.type}>
             {toast.type === 'notice'
-              ? <ErrorNotice bare error={toast.error} message={toast.message} context={toast.context}
+              ? <ErrorNotice bare error={toast.error} message={toast.message} context={toast.context} prefix={toast.prefix}
                   onRetry={toast.retry ? () => { const r = toast.retry!; setToast(null); r(); } : undefined} />
               : <span>{toast.message}</span>}
             <button onClick={() => setToast(null)} aria-label="Dismiss notification" className="uos-toast-close"><X size={16} /></button>
@@ -235,9 +237,11 @@ export const AppShell: React.FC<{ trust?: React.ReactNode }> = ({ trust }) => {
       <ConfirmDialog
         isOpen={!!pendingDeleteObj}
         title="Delete"
-        message={`Delete "${pendingDeleteObj?.name || pendingDeleteObj?.type || 'this object'}"? You can undo this with Ctrl+Z.`}
+        message={pendingDeleteObj?.scenarioId === 'base' && !isUserBuilt(pendingDeleteObj)
+          ? `Delete "${pendingDeleteObj?.name || pendingDeleteObj?.type || 'this object'}" from Current City (Base)? This removes existing city data from the base scenario. You can undo this with Ctrl+Z.`
+          : `Delete "${pendingDeleteObj?.name || pendingDeleteObj?.type || 'this object'}"? You can undo this with Ctrl+Z.`}
         confirmText="Delete"
-        onConfirm={confirmDelete}
+        onConfirm={() => { void confirmDelete(); }}
         onCancel={cancelDelete}
       />
       <ShortcutsOverlay isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />

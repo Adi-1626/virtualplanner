@@ -162,7 +162,7 @@ def derive_layer(src: Path, out_path: Path, *, line_length: bool = False) -> dic
     _tr = Transformer.from_crs(4326, 32643, always_xy=True)
     to_utm = (lambda xy: np.column_stack(_tr.transform(xy[:, 0], xy[:, 1]))) if line_length else None
     if src.suffix.lower() in (".geojson", ".json"):
-        feats_iter = iter(json.loads(src.read_text())["features"])
+        feats_iter = iter(json.loads(src.read_text(encoding="utf-8"))["features"])
     else:
         feats_iter = iter_features(src)
     stats = Counter()
@@ -170,7 +170,7 @@ def derive_layer(src: Path, out_path: Path, *, line_length: bool = False) -> dic
     data_bbox = [1e9, 1e9, -1e9, -1e9]
     total_len_m = 0.0
     keys: list[str] = []
-    with open(out_path, "w") as fh:
+    with open(out_path, "w", encoding="utf-8") as fh:
         fh.write('{"type":"FeatureCollection","crs_note":"EPSG:4326 (KML 2.2 / RFC 7946)","features":[\n')
         first = True
         for f in feats_iter:

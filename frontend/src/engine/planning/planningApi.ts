@@ -34,6 +34,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return res.json() as Promise<T>;
 }
 
+const deletingProjects = new Set<string>();
+
 export const planningApi = {
   projects: () => call<Project[]>('GET', '/projects'),
   project: (id: string) => call<Project>('GET', `/projects/${id}`),
@@ -44,8 +46,18 @@ export const planningApi = {
   /** Name, purpose and study area ('' clears the area). Audited as a project update. */
   update: (id: string, b: { name?: string; description?: string; area_id?: string }, edited_by: string) => call<Project>('PATCH', `/projects/${id}`, { ...b, edited_by }),
   /** Deletes a project without a recorded decision (409 otherwise); confirmName must repeat its name. Linked records are kept. */
-  remove: (id: string, removedBy: string, confirmName: string) =>
-    call<{ status: 'deleted'; elements: number; runs: number; findings: number }>('DELETE', `/projects/${id}?removed_by=${encodeURIComponent(removedBy)}&confirm_name=${encodeURIComponent(confirmName)}`),
+  remove: async (id: string, removedBy: string, confirmName: string) => {
+    if (deletingProjects.has(id)) throw new Error('Project deletion is already in progress.');
+    deletingProjects.add(id);
+    try {
+      return await call<{ status: 'deleted'; elements: number; runs: number; findings: number }>(
+        'DELETE',
+        `/projects/${id}?removed_by=${encodeURIComponent(removedBy)}&confirm_name=${encodeURIComponent(confirmName)}`,
+      );
+    } finally {
+      deletingProjects.delete(id);
+    }
+  },
   linkable: () => call<Linkable>('GET', '/linkable'),
   link: (id: string, entity_type: LinkType, entity_id: string, added_by: string) => call<ProjectLink>('POST', `/projects/${id}/links`, { entity_type, entity_id, added_by }),
   unlink: (id: string, linkId: number, by: string) => call<unknown>('DELETE', `/projects/${id}/links/${linkId}?removed_by=${encodeURIComponent(by)}`),

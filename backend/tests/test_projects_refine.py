@@ -162,7 +162,16 @@ def test_edit_name_purpose_and_study_area(client):
     assert any(e["action"] == "update" and "name" in (e["changed_fields"] or []) and e["actor"] == "Planner T" for e in ev)
 
 
-def test_delete_project_archives_findings_keeps_linked_records_and_refuses_with_a_decision(client):
+def test_delete_project_archives_findings_keeps_linked_records_and_refuses_with_a_decision(client, monkeypatch, tmp_path):
+    # B20: isolate from external TWINCITY_OSM_INDEX / OSM_INDEX (even if osm.index was already imported)
+    import osm.index as osm_index_mod
+
+    missing_idx = str(tmp_path / "missing_osm_index.db")
+    monkeypatch.delenv("TWINCITY_OSM_INDEX", raising=False)
+    monkeypatch.delenv("OSM_INDEX", raising=False)
+    monkeypatch.setattr(osm_index_mod, "INDEX_PATH", missing_idx)
+    monkeypatch.setattr(osm_index_mod.OsmIndex, "__init__", lambda self, path=None: setattr(self, "path", path or missing_idx))
+
     a, b = _project(client, "SYNTHETIC delete me"), _project(client, "SYNTHETIC neighbour")
     sid = _scenario(client)
     _link(client, a, sid)

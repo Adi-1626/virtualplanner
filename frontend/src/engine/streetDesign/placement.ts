@@ -1,19 +1,19 @@
 /**
- * Placing street elements from a click (the Design tools' modes): crossings, bus stops and roadside runs snap to the
+ * Placing street elements from a click (the Design tools' modes): crossings and bus stops snap to the
  * nearest road; a roundabout snaps to the junction at the click; a path is the drawn line. Throws an Error with a
  * plain message when the click is not usable (the caller shows it).
  */
-import type { CityObject, StreetElementObject } from '../objects/types';
+import type { CityObject, RoadObject, StreetElementObject } from '../objects/types';
 import type { LogicalJunction } from '../simulation/junctionGroups';
-import type { BusStopPlacement, CrossingType, PathLevel, PathType, RoadsideSpec, RoundaboutCategory } from './types';
+import type { BusStopPlacement, CrossingType, PathLevel, PathType, RoadAnchor, RoundaboutCategory } from './types';
 import { nearestRoad, roadXs } from './roadXs';
-import { pointAtChainage, frameAt, toLngLat } from './geom';
-import { anchorOn, runPoints, DEFAULT_LIGHT, DEFAULT_TREE, type RoadsideKind } from './roadside';
+import { pointAtChainage, frameAt, projectOnLine, toLngLat } from './geom';
+import { r2 } from './checks';
 import { DEFAULT_ICD, roundaboutSpec } from './roundabout';
 import { SD } from './sources';
 
-export type StreetToolMode = 'place_crossing' | 'place_bus_stop' | 'place_roadside' | 'place_roundabout' | 'draw_path';
-export const STREET_TOOL_MODES: readonly StreetToolMode[] = ['place_crossing', 'place_bus_stop', 'place_roadside', 'place_roundabout', 'draw_path'];
+export type StreetToolMode = 'place_crossing' | 'place_bus_stop' | 'place_roundabout' | 'draw_path';
+export const STREET_TOOL_MODES: readonly StreetToolMode[] = ['place_crossing', 'place_bus_stop', 'place_roundabout', 'draw_path'];
 export const isStreetToolMode = (m: string): m is StreetToolMode => (STREET_TOOL_MODES as readonly string[]).includes(m);
 
 /** Settings of the street tools (EditingEngine.streetSettings), each the next placed element's. */
@@ -23,11 +23,6 @@ export interface StreetToolSettings {
   crossingRefuge: boolean;
   crossingRefugeWidthM: number;
   busStopPlacement: BusStopPlacement;
-  roadsideKind: RoadsideKind;
-  roadsideCount: number;
-  roadsideSpacingM: number | null;
-  roadsidePoleHeightM: number;
-  roadsideZone: RoadsideSpec['zone'];
   roundaboutCategory: RoundaboutCategory;
   roundaboutIcdM: number | null;
   pathType: PathType;
@@ -38,7 +33,6 @@ export interface StreetToolSettings {
 export const DEFAULT_STREET_SETTINGS: StreetToolSettings = {
   crossingType: 'zebra', crossingWidthM: 3, crossingRefuge: false, crossingRefugeWidthM: 1.5,
   busStopPlacement: 'kerb',
-  roadsideKind: 'streetlight', roadsideCount: 5, roadsideSpacingM: null, roadsidePoleHeightM: 10, roadsideZone: 'furniture',
   roundaboutCategory: 'urban_single', roundaboutIcdM: null,
   pathType: 'footpath', pathLevel: 'ground', pathWidthM: 2.0,
 };
@@ -52,6 +46,13 @@ export interface PlaceContext {
 }
 
 const SNAP_M = 30;
+
+/** Projected anchor of a click on a road (side from the offset sign). */
+function anchorOn(road: RoadObject, at: readonly number[]): RoadAnchor | null {
+  const p = projectOnLine(road.coordinates, at);
+  if (!p) return null;
+  return { roadId: road.id, chainageM: r2(p.chainageM), offsetM: r2(p.offsetM), side: p.offsetM >= 0 ? 'left' : 'right' };
+}
 
 const base = (meta: PlaceMeta, kind: StreetElementObject['kind'], coordinates: [number, number, number][]): StreetElementObject => ({
   id: `se_${meta.id}`, type: 'street_element', kind, name: meta.name, layerId: 'street_elements', scenarioId: meta.scenarioId,
@@ -72,6 +73,12 @@ export function placeStreetElement(mode: StreetToolMode, points: readonly [numbe
     const hit = ctx.junctionAt?.(at);
     if (!hit) throw new Error('Click on a junction where three or more roads meet: no junction found within 40 m.');
     const j = hit.junction;
+    // One roundabout per junction: clicking again with the tool used to stack identical copies, and deleting one left
+    // the next showing, so a delete looked undone. The existing one is edited (or deleted) from its inspector instead.
+    const keys = new Set(j.nodeKeys);
+    const existing = ctx.objects.find(o => o.type === 'street_element' && (o as StreetElementObject).kind === 'roundabout'
+      && (o as StreetElementObject).roundabout?.nodeKeys?.some(k => keys.has(k)));
+    if (existing) throw new Error(`This junction already has a roundabout ("${existing.name}"). Select it to change its size, or delete it first.`);
     const armRoadIds = [...new Set([...j.approaches, ...j.exits].flatMap(a => a.roadIds))];
     const icd = s.roundaboutIcdM ?? DEFAULT_ICD[s.roundaboutCategory];
     const el = base(meta, 'roundabout', [[j.centre[0], j.centre[1], 0]]);
@@ -104,16 +111,5 @@ export function placeStreetElement(mode: StreetToolMode, points: readonly [numbe
       stationInnerM: s.busStopPlacement === 'median_brt' ? SD.brtStationInnerM.value : null, stationOuterM: s.busStopPlacement === 'median_brt' ? SD.brtStationOuterM.value : null };
     return el;
   }
-  // place_roadside
-  const kind = s.roadsideKind;
-  const d = kind === 'streetlight' ? DEFAULT_LIGHT : DEFAULT_TREE;
-  const spacing = s.roadsideSpacingM ?? (kind === 'streetlight' ? (road.availableRowM ?? xs.drawnWidthM) <= 9 ? SD.lightSmallSpacingMin.value : SD.lightLargeSpacingMin.value : SD.treeSpacingM.value);
-  const spec: Omit<RoadsideSpec, 'points'> = { ...d, count: Math.max(1, Math.round(s.roadsideCount)), spacingM: spacing, zone: s.roadsideZone,
-    poleHeightM: kind === 'streetlight' ? s.roadsidePoleHeightM : null };
-  const pts = runPoints(road, anchor, spec);
-  const el = base(meta, kind, pts.length ? [pts[0]] : [[at[0], at[1], 0]]);
-  el.anchor = anchor;
-  el.roadside = { ...spec, points: pts };
-  el.valueCertainty = { spacingM: s.roadsideSpacingM == null && kind === 'street_tree' ? 'unknown' : 'hypothetical' };
-  return el;
+  throw new Error(`Unsupported street placement tool: ${String(mode)}`);
 }

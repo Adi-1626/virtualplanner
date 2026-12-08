@@ -26,7 +26,7 @@ FIELDS = {"No of House Holds": "households", "TOT_P": "population", "TOT_M": "ma
 def run(date: str = "2026-11-13") -> Path:
     src_dir = raw_root() / "opencity_pune" / date
     src = src_dir / RESOURCE
-    man = json.loads((src_dir / "manifest.json").read_text())
+    man = json.loads((src_dir / "manifest.json").read_text(encoding="utf-8"))
     entry = next(e for e in man["files"] if e["file"] == RESOURCE)
     rows, totals = [], {}
     with open(src, encoding="utf-8-sig", newline="") as f:
@@ -57,17 +57,17 @@ def run(date: str = "2026-11-13") -> Path:
                "Ward-office names resemble the 2017 administrative wards, but those boundaries were redrawn after 2011 (15 offices in 2017 incl. Kondhwa-Wanavdi; the 2011 table has Yewalewadi): a name match is not a geography match."],
            "source": {"url": entry["url"], "sha256": entry["sha256"], "retrieved_at": entry["retrieved_at"],
                       "publisher": "Census of India (Office of the Registrar General) via PMC / OpenCity", "licence_as_stated": entry.get("licence_as_stated")}}
-    out.write_text(json.dumps(doc, indent=1, ensure_ascii=False))
+    out.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     write_processing(out_dir, pipeline="datasets.pipelines.census2011_wards", inputs=[{"file": str(src), "sha256": entry["sha256"], "url": entry["url"],
                      "licence_as_stated": entry.get("licence_as_stated")}],
                      parameters={"keep": list(FIELDS.values()), "subtotal_rows": "kept separately"}, outputs=[out],
                      validation={"wards": len(rows), "offices": len({r['ward_office'] for r in rows}), "subtotal_check_all_match": all(c["match"] for c in check.values())},
                      notes="Historical (Census 2011). NOT mappable — listed only. Classification: observed (census enumeration), screening.")
     p = out_dir / "processing.json"
-    d = json.loads(p.read_text())
+    d = json.loads(p.read_text(encoding="utf-8"))
     d.update({"dataset_id": "census2011_pune_wards", "theme": "population", "data_class": "observed", "suitability": "screening",
               "observation_start": "2011", "observation_end": "2011", "title": "Census 2011 PMC ward table (historical, not mappable)"})
-    p.write_text(json.dumps(d, indent=1, ensure_ascii=False))
+    p.write_text(json.dumps(d, indent=1, ensure_ascii=False), encoding="utf-8")
     return out
 
 

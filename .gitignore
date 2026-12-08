@@ -25,6 +25,7 @@ ENV/
 *.db-wal
 *.sqlite
 *.sqlite3
+*.bak-*
 
 # ─── Frontend ─────────────────────────────────────────────────────────────────
 node_modules/
@@ -38,6 +39,7 @@ frontend/public/Cesium/
 .env.*
 # Example template is safe to commit — un-ignore it:
 !.env.example
+!frontend/.env.example
 
 # ─── SUMO Outputs ─────────────────────────────────────────────────────────────
 # Generated network files are reproducible from source data
@@ -82,6 +84,26 @@ backend/data/*
 !backend/data/observed_validation/
 # City-wide ESTIMATED traffic model (label: estimated, project-level, not for decisions), docs/urbanos/TRAFFIC_ESTIMATED_P10.md
 !backend/data/estimated_traffic/
+# Generated model-output validation records (never mixed with observed_* tiers)
+!backend/data/validation_records/
 
 # local diagnosis harnesses
 *.scratch.*
+
+# UrbanOS one-click launcher run state (logs, pids)
+.urbanos-run/
+
+# ─── External Research Datasets, Run Caches & Sealed Holdout Artifacts ────────
+# These remain external to Git (~10 GB research corpus, run outputs, sealed holdout)
+urbanos-data/
+urbanos-runs/
+scratch-db/
+holdout_sealed/
+*.osm.pbf
+*.tif
+*.tiff
+*.gpkg
+*.fgb
+*.parquet
+*.cache
+*.jsonl

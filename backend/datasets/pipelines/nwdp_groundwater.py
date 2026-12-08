@@ -84,7 +84,7 @@ def extract_gwl(raw: Path, out: Path) -> dict:
     stations: dict[str, dict] = {}
     seen = set()
     obs_path = out / "gwl_observations_pune.csv"
-    with open(obs_path, "w", newline="") as fh:
+    with open(obs_path, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["station_id", "agency", "date", "depth_to_water_m_bgl", "source_file"])
         for fname, kind in GWL_FILES:
@@ -125,7 +125,7 @@ def extract_gwl(raw: Path, out: Path) -> dict:
               "properties": {k: v for k, v in s.items() if k not in ("lat", "lon")} | {"classification": "observed"}}
              for s in stations.values()]
     st_path = out / "gwl_stations_pune.geojson"
-    st_path.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, ensure_ascii=False))
+    st_path.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, ensure_ascii=False), encoding="utf-8")
     stats["stations"] = len(stations)
     stats["stations_by_agency"] = dict(__import__("collections").Counter(s["agency"] for s in stations.values()))
     dates = [s["last_date"] for s in stations.values()]
@@ -137,7 +137,7 @@ def extract_rain(raw: Path, out: Path) -> dict:
     f = raw / "rainfall_districtwise_daily_imd.csv"
     stats = defaultdict(int)
     path = out / "imd_district_daily_rainfall_pune.csv"
-    with open(f, encoding="utf-8", errors="replace", newline="") as src, open(path, "w", newline="") as fh:
+    with open(f, encoding="utf-8", errors="replace", newline="") as src, open(path, "w", encoding="utf-8", newline="") as fh:
         rd = csv.DictReader(src)
         cols = [c for c in rd.fieldnames]
         w = csv.writer(fh)

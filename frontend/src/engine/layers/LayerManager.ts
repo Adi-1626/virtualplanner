@@ -63,6 +63,7 @@ export class LayerManager {
       { id: 'buildings', name: '3D Buildings', category: 'infrastructure', visible: true, opacity: 1.0, supportsOpacity: true },
       { id: 'junctions', name: 'Junctions & Signals', category: 'infrastructure', visible: true, opacity: 1.0, supportsOpacity: true },
       { id: 'metro', name: 'Elevated Metro Network', category: 'infrastructure', visible: true, opacity: 1.0, supportsOpacity: true },
+      { id: 'osm_metro_ref', name: 'Existing metro (OSM, reference)', category: 'infrastructure', visible: true, opacity: 1.0, supportsOpacity: false },
       { id: 'demand_zones', name: 'Demand zones (traffic)', category: 'infrastructure', visible: true, opacity: 1.0, supportsOpacity: true },
       { id: 'gateways', name: 'Gateways', category: 'infrastructure', visible: true, opacity: 1.0, supportsOpacity: true },
       // Crossings, bus stops, streetlights, street trees, roundabouts and paths drawn in Design (streetDesign/)
@@ -87,9 +88,27 @@ export class LayerManager {
     };
   }
 
+  private notifying = false;
+  private notifyAgain = false;
+
+  /**
+   * Tells every listener the current layers. A listener may change a layer while being told (the engine turns Terrain
+   * back off when it cannot load: offline, no token, Cesium's picker set to the ellipsoid); that nested change is
+   * delivered after the current round, so every listener ends on the final state. Before, the outer round went on
+   * handing the stale list to the listeners after the engine, and the Terrain row showed "on" while terrain was off.
+   */
   private notify() {
-    const list = Array.from(this.layers.values());
-    this.onChangeListeners.forEach(cb => cb(list));
+    if (this.notifying) { this.notifyAgain = true; return; }
+    this.notifying = true;
+    try {
+      do {
+        this.notifyAgain = false;
+        const list = Array.from(this.layers.values());
+        for (const cb of [...this.onChangeListeners]) cb(list);
+      } while (this.notifyAgain);
+    } finally {
+      this.notifying = false;
+    }
   }
 
   public getAll(): Layer[] {

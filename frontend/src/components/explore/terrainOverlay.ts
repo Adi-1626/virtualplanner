@@ -74,6 +74,7 @@ export async function setTerrainOverlay(k: TerrainOverlayKey, on: boolean): Prom
     });
     if (my !== overlaySeq[k] || v.isDestroyed()) return;
     const layer = v.imageryLayers.addImageryProvider(provider);
+    (layer as unknown as { __uosTerrainOverlay?: boolean }).__uosTerrainOverlay = true;
     layer.alpha = k === 'hillshade' ? 0.75 : 0.65;
     layers.set(k, layer);
     mark('shown');

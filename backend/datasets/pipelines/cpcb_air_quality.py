@@ -71,7 +71,7 @@ def main(argv=None):
     stats = defaultdict(Counter)
     meta: dict[str, dict] = {}
     obs = out / "aq_15min_pune.csv"
-    with open(obs, "w", newline="") as fh:
+    with open(obs, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["station_id", "timestamp_ist"] + list(POLL.values()))
         for f in files:
@@ -120,7 +120,7 @@ def main(argv=None):
         feats.append({"type": "Feature", "properties": props,
                       "geometry": {"type": "Point", "coordinates": [s["lon"], s["lat"]]} if s else None})
     gj = out / "stations_pune.geojson"
-    gj.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, ensure_ascii=False))
+    gj.write_text(json.dumps({"type": "FeatureCollection", "features": feats}, ensure_ascii=False), encoding="utf-8")
     gc.write_processing(out, pipeline="datasets.pipelines.cpcb_air_quality",
                         inputs=[{"file": str(pdf), "sha256": gc.sha256_file(pdf)}] + [{"file": f, "sha256": man[f]["sha256"], "url": man[f]["url"]} for f in files],
                         parameters={"study_bbox_wgs84": gc.PUNE_BBOX, "timestamp": "source ISO 8601 UTC (+0000) -> converted to IST (+05:30)",

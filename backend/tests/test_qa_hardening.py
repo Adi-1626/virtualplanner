@@ -270,6 +270,79 @@ def test_tree_index_reopened_after_replacement(tmp_path, monkeypatch):
     trees._close()
 
 
+def test_tree_and_infra_indexes_safe_under_concurrent_reads_and_replacement(tmp_path, monkeypatch):
+    import csv
+    import threading
+    import time
+
+    from datasets import infra_store
+    from datasets.pipelines import tree_index
+    from envdata import trees
+
+    monkeypatch.setenv("URBANOS_DERIVED_DIR", str(tmp_path / "derived"))
+    out = tmp_path / "derived" / trees.DATASET / trees.VERSION
+    out.mkdir(parents=True)
+
+    def build_trees(n):
+        p = tmp_path / f"tc_{n}.csv"
+        with open(p, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(["lon", "lat", "id", "girth_cm", "height_m", "canopy_dia_m", "condition", "ownership", "botanical_name",
+                        "common_name", "local_name", "ward", "is_rare"])
+            for k in range(n):
+                w.writerow([73.80 + k * 0.0001, 18.50, k + 1, 1, 1, 1, "Healthy", "Private", "x", "x", "x", "1", "FALSE"])
+        tree_index.build(p, out / trees.FILE)
+
+    def build_infra(tag):
+        idb = tmp_path / "infra_index.sqlite"
+        tmp = tmp_path / "infra_index.sqlite.tmp"
+        c = sqlite3.connect(tmp)
+        c.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        c.execute("INSERT INTO meta VALUES ('built_at', ?)", (str(tag),))
+        c.execute("CREATE TABLE layers (id TEXT PRIMARY KEY, grp TEXT, subgroup TEXT, title TEXT, meta TEXT)")
+        c.execute("INSERT INTO layers VALUES ('l1', 'g', 'sg', 't', '{}')")
+        c.execute("CREATE TABLE f_l1 (fid INT PRIMARY KEY, ext_id TEXT, props TEXT, wkb BLOB)")
+        c.execute("CREATE VIRTUAL TABLE r_l1 USING rtree(fid, min_lon, max_lon, min_lat, max_lat)")
+        c.commit()
+        c.close()
+        infra_store.replace_file(tmp, idb)
+        return idb
+
+    trees._close()
+    infra_store._reset()
+    build_trees(3)
+    idb = build_infra(0)
+    monkeypatch.setenv("URBANOS_INFRA_INDEX", str(idb))
+
+    errors = []
+    stop = threading.Event()
+    b = [73.79, 18.49, 73.81, 18.51]
+
+    def reader():
+        while not stop.is_set():
+            try:
+                assert trees.query(b)["total"] in (3, 5)
+                assert infra_store.status()["available"] is True
+                assert len(infra_store.layers()) == 1
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{type(exc).__name__}: {exc}")
+
+    threads = [threading.Thread(target=reader) for _ in range(4)]
+    for t in threads:
+        t.start()
+    time.sleep(0.05)
+    for i in range(1, 7):
+        build_trees(5 if i % 2 else 3)
+        build_infra(i)
+        time.sleep(0.01)
+    stop.set()
+    for t in threads:
+        t.join()
+    trees._close()
+    infra_store._reset()
+    assert errors == []
+
+
 def test_provenance_check_flags_mismatch_and_resolves_bare_names(tmp_path):
     import hashlib
     import json as _json

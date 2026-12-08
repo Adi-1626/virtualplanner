@@ -67,7 +67,9 @@ class OverpassProxy:
     ttl_s: float = field(default_factory=lambda: float(os.environ.get("TWINCITY_OVERPASS_CACHE_TTL_H", "168")) * 3600)
     daily_budget: int = field(default_factory=lambda: int(os.environ.get("TWINCITY_OVERPASS_DAILY_BUDGET", "2000")))
     min_interval_s: float = 1.0
+    connect_timeout_s: float = 5.0
     timeout_s: float = 180.0  # the public servers' default query limit
+    offline: bool = field(default_factory=lambda: os.environ.get("TWINCITY_OFFLINE", "").strip().lower() in ("1", "true", "yes"))
     get: Callable[..., requests.Response] = field(default=requests.get, repr=False)
     now: Callable[[], float] = field(default=time.time, repr=False)
     sleep: Callable[[float], None] = field(default=time.sleep, repr=False)
@@ -132,6 +134,11 @@ class OverpassProxy:
             hit = self.cached(query)  # another request may have fetched it meanwhile
             if hit:
                 return hit[0], {"cache": "hit", "endpoint": None, "fetchedAt": _iso(hit[1])}
+            if self.offline:
+                raise UpstreamError(
+                    "Offline mode is enabled (TWINCITY_OFFLINE=1); using cached and local OpenStreetMap data only.",
+                    attempts=["offline"],
+                )
             attempts: list[str] = []
             available = [e for e in self.endpoints if self._cooldown.get(e, 0) <= self.now()]
             if not available:
@@ -146,7 +153,12 @@ class OverpassProxy:
                 self._used += 1
                 host = endpoint.split("/")[2] if "//" in endpoint else endpoint
                 try:
-                    res = self.get(endpoint, params={"data": query}, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=self.timeout_s)
+                    res = self.get(
+                        endpoint,
+                        params={"data": query},
+                        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+                        timeout=(min(self.connect_timeout_s, self.timeout_s), self.timeout_s),
+                    )
                 except requests.RequestException as exc:
                     attempts.append(f"{host}: {type(exc).__name__}")
                     self._cooldown[endpoint] = self.now() + 30
@@ -180,6 +192,7 @@ class OverpassProxy:
 
     def status(self) -> dict:
         return {
+            "offline": self.offline,
             "endpoints": [e.split("/")[2] if "//" in e else e for e in self.endpoints],
             "cacheTtlHours": round(self.ttl_s / 3600, 1),
             "dailyBudget": self.daily_budget,

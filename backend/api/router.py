@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database.connection import get_db
@@ -88,32 +88,55 @@ def _refuse_base_move(existing, obj) -> None:
         raise HTTPException(status_code=409, detail=f"Object {obj.id} belongs to scenario {existing.scenario_id}; "
                                                      f"a proposal's version of it is saved through /api/scenarios/{obj.scenarioId}/changes")
 
+def _entity_to_schema(ent: CityObjectEntity) -> CityObjectSchema:
+    try:
+        coords = json.loads(ent.geometry_geojson)
+        props = json.loads(ent.properties_json)
+    except Exception:
+        coords = []
+        props = {}
+
+    return CityObjectSchema(
+        id=ent.id,
+        type=ent.type,
+        name=ent.name,
+        layerId=ent.layer_id,
+        scenarioId=ent.scenario_id,
+        coordinates=coords,
+        properties=props
+    )
+
+
 @router.get("/objects", response_model=List[CityObjectSchema])
-def get_objects(scenario_id: Optional[str] = None, db: Session = Depends(get_db)):
+def get_objects(
+    scenario_id: Optional[str] = None,
+    ids: Optional[str] = Query(default=None, description="Optional comma-separated list of object ids to fetch"),
+    db: Session = Depends(get_db),
+):
+    if ids is not None:
+        wanted = [x.strip() for x in ids.split(",") if x.strip()]
+        if not wanted:
+            return []
+        entities = []
+        for i in range(0, len(wanted), 500):
+            q = db.query(CityObjectEntity).filter(CityObjectEntity.id.in_(wanted[i:i + 500]))
+            if scenario_id:
+                q = q.filter(CityObjectEntity.scenario_id == scenario_id)
+            entities.extend(q.all())
+        return [_entity_to_schema(ent) for ent in entities]
+
     query = db.query(CityObjectEntity)
     if scenario_id:
         query = query.filter(CityObjectEntity.scenario_id == scenario_id)
-    entities = query.all()
+    return [_entity_to_schema(ent) for ent in query.all()]
 
-    results = []
-    for ent in entities:
-        try:
-            coords = json.loads(ent.geometry_geojson)
-            props = json.loads(ent.properties_json)
-        except Exception:
-            coords = []
-            props = {}
 
-        results.append(CityObjectSchema(
-            id=ent.id,
-            type=ent.type,
-            name=ent.name,
-            layerId=ent.layer_id,
-            scenarioId=ent.scenario_id,
-            coordinates=coords,
-            properties=props
-        ))
-    return results
+@router.get("/objects/{id}", response_model=CityObjectSchema)
+def get_object_by_id(id: str, db: Session = Depends(get_db)):
+    ent = db.query(CityObjectEntity).filter(CityObjectEntity.id == id).first()
+    if not ent:
+        raise HTTPException(status_code=404, detail="Object not found")
+    return _entity_to_schema(ent)
 
 def _write_row(existing, obj: CityObjectSchema):
     """Copies a saved object's fields onto its row."""
@@ -184,17 +207,59 @@ def save_objects_batch(objs: List[CityObjectSchema], db: Session = Depends(get_d
     return {"status": "success", "message": f"{len(objs)} objects saved successfully"}
 
 
+def _is_original_infrastructure(entity) -> bool:
+    """Whether a base-scenario row is imported city infrastructure (OpenStreetMap roads, buildings, metro), as opposed to
+    something a planner built (roads, roundabouts, street elements, junction-control edits) or the fictional samples.
+    Mirrors the frontend's isUserBuilt (frontend/src/engine/objects/builtBy.ts); only these rows need allow_base=true."""
+    if entity.scenario_id != BASE_SCENARIO_ID:
+        return False
+    if (entity.id or "").startswith("osm_"):
+        return True
+    try:
+        props = json.loads(entity.properties_json or "{}")
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(props, dict):
+        return False
+    return bool(props.get("osmProvenance")) or props.get("osmId") is not None or props.get("source") == "OSM"
+
+
+_PROTECTED_DETAIL = ("{n} original city object(s) (imported OpenStreetMap infrastructure) can only be deleted with an "
+                     "explicit confirmation (allow_base=true).")
+
+
 @router.delete("/objects/{id}")
-def delete_object(id: str, db: Session = Depends(get_db)):
+def delete_object(
+    id: str,
+    allow_base: bool = Query(default=False, description="Confirm deleting original (imported) base-city infrastructure"),
+    db: Session = Depends(get_db),
+):
+    """Deletes one object. Objects a planner built (in the base city or a proposal) delete freely; original imported
+    infrastructure in the base city needs allow_base=true, which the app sends only after the user confirmed."""
     existing = db.query(CityObjectEntity).filter(CityObjectEntity.id == id).first()
     if not existing:
         raise HTTPException(status_code=404, detail="Object not found")
+    if not allow_base and _is_original_infrastructure(existing):
+        raise HTTPException(status_code=409, detail=_PROTECTED_DETAIL.format(n=1))
     db.delete(existing)
     db.commit()
     return {"status": "success", "message": "Object deleted successfully"}
 
 @router.post("/objects/batch/delete")
-def delete_objects_batch(req: BatchDeleteSchema, db: Session = Depends(get_db)):
+def delete_objects_batch(
+    req: BatchDeleteSchema,
+    allow_base: bool = Query(default=False, description="Confirm deleting original (imported) base-city infrastructure"),
+    db: Session = Depends(get_db),
+):
+    """Deletes several objects in one transaction; all or nothing when any is protected original infrastructure."""
+    if not req.ids:
+        return {"status": "success", "message": "0 objects deleted successfully"}
+    if not allow_base:
+        rows = (db.query(CityObjectEntity)
+                .filter(CityObjectEntity.id.in_(req.ids), CityObjectEntity.scenario_id == BASE_SCENARIO_ID).all())
+        protected = [r.id for r in rows if _is_original_infrastructure(r)]
+        if protected:
+            raise HTTPException(status_code=409, detail=_PROTECTED_DETAIL.format(n=len(protected)))
     db.query(CityObjectEntity).filter(CityObjectEntity.id.in_(req.ids)).delete(synchronize_session=False)
     db.commit()
     return {"status": "success", "message": f"{len(req.ids)} objects deleted successfully"}

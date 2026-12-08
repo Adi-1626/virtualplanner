@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,7 +37,8 @@ def derived(dataset: str, version: str, name: str = "") -> Path:
 
 
 def cache_dir() -> Path:
-    p = Path(os.environ.get("URBANOS_RENDER_CACHE", "/tmp/urbanos-render-cache"))
+    env_cache = os.environ.get("URBANOS_RENDER_CACHE")
+    p = Path(env_cache) if env_cache else Path(tempfile.gettempdir()) / "urbanos-render-cache"
     p.mkdir(parents=True, exist_ok=True)
     return p
 

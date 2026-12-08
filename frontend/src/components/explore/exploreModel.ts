@@ -10,7 +10,7 @@ export type TreeGroupId = 'base' | 'buildings' | 'transport' | 'utilities' | 'la
 export const TREE_GROUPS: { id: TreeGroupId; label: string; layers: string[] }[] = [
   { id: 'base', label: 'Base map', layers: ['satellite', 'terrain'] },
   { id: 'buildings', label: 'Buildings', layers: ['buildings'] },
-  { id: 'transport', label: 'Transport', layers: ['roads', 'junctions', 'traffic_network_debug', 'metro', 'gateways'] },
+  { id: 'transport', label: 'Transport', layers: ['roads', 'junctions', 'traffic_network_debug', 'metro', 'osm_metro_ref', 'gateways'] },
   { id: 'utilities', label: 'Utilities', layers: ['water_util', 'electric_util', 'sewage_util', 'gas_util', 'fiber_util'] },
   { id: 'landuse', label: 'Land use / demand zones', layers: ['demand_zones'] },
 ];

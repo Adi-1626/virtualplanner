@@ -200,10 +200,11 @@ describe('removing existing non-drivable OSM roads', () => {
     expect(removed).toHaveLength(remove.length);
     expect(om.getAll().map(o => o.id).sort()).toEqual(keep.map(k => k.id).sort());
     expect(snapshot(keep.map(k => k.id))).toEqual(keptBefore);
-    // One batch delete, to the backend's batch-delete route, with exactly these ids
+    // One batch delete, to the backend's batch-delete route, with exactly these ids; existing OSM ways are original city
+    // infrastructure, so the tool action carries the confirmation the backend asks for (router.py _is_original_infrastructure)
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toMatch(/\/api\/objects\/batch\/delete$/);
+    expect(String(url)).toMatch(/\/api\/objects\/batch\/delete\?allow_base=true$/);
     expect(JSON.parse((init as RequestInit).body as string).ids.sort()).toEqual(remove.map(r => r.id).sort());
 
     history.undo();

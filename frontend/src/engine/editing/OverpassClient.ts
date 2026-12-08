@@ -103,7 +103,12 @@ export class OverpassClient {
   }
 
   public async query(query: string, signal?: AbortSignal): Promise<any> {
-    const available = this.endpoints.filter(e => (this.cooldownUntil.get(e) ?? 0) <= this.now());
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const candidates = offline ? this.endpoints.filter(e => this.proxyEndpoints.has(e)) : this.endpoints;
+    if (candidates.length === 0) {
+      throw new Error('You are offline; only cached and local OpenStreetMap data can be loaded.');
+    }
+    const available = candidates.filter(e => (this.cooldownUntil.get(e) ?? 0) <= this.now());
     if (available.length === 0) {
       throw new Error(`All Overpass mirrors are rate-limiting this connection. Try again in ${this.secondsUntilAvailable()} s.`);
     }

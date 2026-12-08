@@ -18,6 +18,7 @@ export const ScenarioSelector: React.FC = () => {
   const [, setObjectsVersion] = useState(0);
   const [form, setForm] = useState<FormMode | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Scenario | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     const unsubScen = engineInstance.scenarios.onChange((scens, active) => {
@@ -41,14 +42,17 @@ export const ScenarioSelector: React.FC = () => {
   const handleDelete = useCallback(async () => {
     const target = confirmDelete;
     setConfirmDelete(null);
-    if (!target) return;
+    if (!target || deleting) return;
+    setDeleting(true);
     try {
       const removed = await engineInstance.deleteScenario(target.id);
       (window as any).showToast?.(`Deleted "${target.name}" and ${removed} object(s). Undo history was cleared.`, 'info');
     } catch (err: any) {
       (window as any).showToast?.(err.message || 'Failed to delete scenario.', 'error');
+    } finally {
+      setDeleting(false);
     }
-  }, [confirmDelete]);
+  }, [confirmDelete, deleting]);
 
   const iconBtn = 'p-1.5 rounded-lg border border-white/5 text-slate-300 hover:text-white hover:bg-slate-800/60 cursor-pointer transition disabled:opacity-40 disabled:cursor-not-allowed';
 
@@ -90,7 +94,7 @@ export const ScenarioSelector: React.FC = () => {
           <button className={iconBtn} title="Rename / edit" aria-label="Edit scenario" disabled={!isProposal} onClick={() => activeScenario && setForm({ kind: 'edit', target: activeScenario })}>
             <Pencil size={13} />
           </button>
-          <button className={`${iconBtn} hover:text-rose-300`} title="Delete proposal" aria-label="Delete scenario" disabled={!isProposal} onClick={() => activeScenario && setConfirmDelete(activeScenario)}>
+          <button className={`${iconBtn} hover:text-rose-300`} title="Delete proposal" aria-label="Delete scenario" disabled={!isProposal || deleting} onClick={() => activeScenario && setConfirmDelete(activeScenario)}>
             <Trash2 size={13} />
           </button>
           <span className="text-xs text-slate-500 ml-auto">

@@ -1,6 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { cesiumIonToken } from '../lib/cesiumToken';
-import { baseMapNotice, groundColorFor, watchTileHealth, installBaseMapFallback, onBaseMapState, OSM_ATTRIBUTION, OSM_MAX_LEVEL, OSM_TILE_URL } from '../lib/baseMap';
+import {
+  baseMapNotice,
+  groundColorFor,
+  isBrowserOnline,
+  watchTileHealth,
+  installBaseMapFallback,
+  normalizeProviderName,
+  onBaseMapState,
+  readBaseMapPref,
+  selectPreferredIonModel,
+  sortIonModels,
+  writeBaseMapPref,
+  OSM_ATTRIBUTION,
+  OSM_MAX_LEVEL,
+  OSM_TILE_URL,
+} from '../lib/baseMap';
 import { getVisualStyle, onVisualStyleChange } from '../engine/rendering/visualStyle';
 import {
   Viewer,
@@ -41,10 +56,10 @@ export const Viewport3D: React.FC = () => {
     // Tile failures do not reach the layer's errorEvent: each source's tiles are watched too, so a source whose provider
     // starts fine but whose tiles never load (seen in headless Chromium: every Bing tile 404) also falls back.
     let onTilesUnreachable: (source: 'ion' | 'osm', err: unknown) => void = () => {};
-    const ionModels = ionToken ? allModels.filter(m => m.category === 'Cesium ion').map(m => new ProviderViewModelCtor({
+    const ionModels = ionToken ? sortIonModels(allModels.filter(m => m.category === 'Cesium ion').map(m => new ProviderViewModelCtor({
       name: m.name, iconUrl: m.iconUrl, tooltip: m.tooltip, category: m.category,
       creationFunction: () => watchTileHealth((m.creationCommand as unknown as () => unknown)(), err => onTilesUnreachable('ion', err)) as never,
-    })) : [];
+    }))) : [];
     const osmModel = new ProviderViewModelCtor({
       name: 'OpenStreetMap',
       iconUrl: buildModuleUrl('Widgets/Images/ImageryProviders/openStreetMap.png'),
@@ -57,10 +72,16 @@ export const Viewport3D: React.FC = () => {
     const otherModels = allModels.filter(m => m.category !== 'Cesium ion' && !/^Open.?Street.?Map$/.test(m.name.replace(/\u00ad/g, '')));
     const imageryModels = [...ionModels, osmModel, ...otherModels];
 
+    const online = isBrowserOnline();
+    const savedPref = readBaseMapPref();
+    const savedModel = savedPref
+      ? imageryModels.find(m => normalizeProviderName(m.name) === savedPref)
+      : undefined;
+    const defaultModel = selectPreferredIonModel(ionModels) ?? osmModel;
     // Initialize Cesium Viewer with clean, clutter-free options
     const viewer = new Viewer(containerRef.current, {
       imageryProviderViewModels: imageryModels,
-      selectedImageryProviderViewModel: ionModels[0] ?? osmModel,
+      selectedImageryProviderViewModel: online ? (savedModel ?? defaultModel) : undefined,
       animation: false, // Custom scenario timelines
       timeline: false,  // Custom simulation slider
       geocoder: false,
@@ -82,13 +103,26 @@ export const Viewport3D: React.FC = () => {
 
     // Fallback chain, switched once per failure; failed requests are told once in words, not dumped to the console
     const fallback = installBaseMapFallback({
-      layers: viewer.imageryLayers, picker: viewer.baseLayerPicker.viewModel, ionModels, osmModel, hasIonToken: !!ionToken, globe,
+      layers: viewer.imageryLayers, picker: viewer.baseLayerPicker.viewModel, ionModels, osmModel, hasIonToken: !!ionToken, globe, online,
       notify: msg => (window as any).showToast?.(msg, 'error'),
     });
     onTilesUnreachable = (source, err) => fallback.tilesUnreachable(source, err);
     // (knockout is exported at runtime by Cesium but missing from its type declarations)
     const ko = (CesiumNs as unknown as { knockout: { getObservable: (o: object, p: string) => { subscribe: (f: (v: unknown) => void) => { dispose: () => void } } } }).knockout;
-    const pickerSub = ko.getObservable(viewer.baseLayerPicker.viewModel, 'selectedImagery').subscribe((m: unknown) => fallback.pickerChanged(m));
+    const pickerSub = ko.getObservable(viewer.baseLayerPicker.viewModel, 'selectedImagery').subscribe((m: unknown) => {
+      // Only the user's own pick is remembered: an automatic fallback (ion failed -> OpenStreetMap, offline -> none)
+      // must not overwrite it, or Google Maps Satellite would never be tried again on the next start
+      const userPick = fallback.pickerChanged(m);
+      const name = (m as { name?: string } | undefined)?.name;
+      if (userPick && name) writeBaseMapPref(normalizeProviderName(name));
+    });
+    const terrainSub = ko.getObservable(viewer.baseLayerPicker.viewModel, 'selectedTerrain').subscribe((t: unknown) => {
+      const name = (t as { name?: string } | undefined)?.name ?? '';
+      const wantTerrain = !/ellipsoid/i.test(name);
+      if (engineInstance.layers.isVisible('terrain') !== wantTerrain) {
+        engineInstance.layers.setVisibility('terrain', wantTerrain);
+      }
+    });
     const stopNotice = onBaseMapState(s => setImageryError(baseMapNotice(s)));
 
     // Disable default double-click camera tracking/zoom
@@ -117,6 +151,7 @@ export const Viewport3D: React.FC = () => {
       stopStyle();
       stopNotice();
       pickerSub.dispose();
+      terrainSub.dispose();
       fallback.dispose();
       engineInstance.dispose();
       viewer.destroy();
@@ -129,10 +164,12 @@ export const Viewport3D: React.FC = () => {
       <div ref={containerRef} className="w-full h-full absolute inset-0" />
 
       {/* Roads, buildings, metro and signals come from OpenStreetMap (ODbL): attribution is required on the map.
-          Cesium's own credit bar is hidden (index.css), so this is the map's attribution. */}
-      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" data-testid="osm-attribution"
-        className="absolute right-1 bottom-0.5 z-10 rounded px-1.5 py-px text-[10px] leading-tight no-underline"
-        style={{ background: 'rgba(15,20,28,0.6)', color: 'var(--text-2, #a9b3c1)' }}>© OpenStreetMap contributors</a>
+          The imagery's own attribution (Google / Bing logos and data providers) is Cesium's credit bar, bottom left. */}
+      <div className="absolute right-1 bottom-0.5 z-10 flex items-center gap-1.5">
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" data-testid="osm-attribution"
+          className="rounded px-1.5 py-px text-[10px] leading-tight no-underline"
+          style={{ background: 'rgba(15,20,28,0.6)', color: 'var(--text-2, #a9b3c1)' }}>© OpenStreetMap contributors</a>
+      </div>
 
       {imageryError && (
         <div role="status" data-testid="base-imagery-notice"
@@ -164,7 +201,6 @@ const HUD_TEXT: Record<Exclude<EditingMode, 'select'>, (n: number) => string> = 
   brush_junction_control: () => 'Junction control: click a junction to apply the chosen control (signal, stop, give way or uncontrolled)',
   place_crossing: () => 'Crossing: click on a road where people cross',
   place_bus_stop: () => 'Bus stop: click on the side of the road where the stop goes',
-  place_roadside: () => 'Streetlights / trees: click on a road where the run starts',
   place_roundabout: () => 'Roundabout: click on a junction where three or more roads meet',
   draw_path: n => `Path: click points along the route, double-click or Enter to finish (${n} placed)`,
   // Study area: the outline's data loads as soon as it is finished (no "Map Selected Area" step any more)

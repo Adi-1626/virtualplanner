@@ -238,3 +238,42 @@ export const JunctionOffer: React.FC<{ road: RoadObject }> = ({ road }) => {
     </Notice>
   );
 };
+
+/** In the road editor for drawn/non-OSM roads: shows the junction control at each end where it joins existing roads. */
+export const ConnectionJunctionControls: React.FC<{ road: RoadObject }> = ({ road }) => {
+  const [joins, setJoins] = useState<{ end: 'start' | 'end'; junction: LogicalJunction; controlLabel: string }[]>([]);
+  const [ver, setVer] = useState(0);
+  useEffect(() => engineInstance.objects.onChange(() => setVer(v => v + 1)), []);
+  useEffect(() => {
+    let live = true;
+    void engineInstance.junctionsAtRoadEnds(road.id).then(res => { if (live) setJoins(res); });
+    return () => { live = false; };
+  }, [road.id, ver]);
+  if (joins.length === 0) return null;
+  return (
+    <div className="rounded-xl border border-white/10 bg-slate-900/50 p-2.5 space-y-2" data-testid="connection-junction-controls">
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+        <Waypoints size={13} className="text-cyan-300" aria-hidden />
+        <span>New connection junction control</span>
+      </div>
+      <ul className="space-y-1.5">
+        {joins.map(j => (
+          <li key={`${j.end}-${j.junction.id}`} className="flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0">
+              <span className="text-slate-300 font-medium block truncate">{j.end === 'start' ? 'Start join' : 'End join'}: {j.junction.label}</span>
+              <span className="text-[11px] text-slate-400">Simulation uses: <strong className="text-slate-200">{j.controlLabel}</strong></span>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid={`edit-join-${j.end}`}
+              onClick={() => void engineInstance.openImportedJunctionAt(j.junction.centre, false)}
+            >
+              Edit control
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};

@@ -23,6 +23,11 @@ export interface DemandProvenance {
   period: TimePeriod;
   vehiclesPerHour: number;
   pairCount: number;
+  /**
+   * Synthetic demand cut on the proposal's city network (demand/scenarioSkeleton.ts): the scenario delta it was routed on.
+   * The zone OD is the existing city's; only the city routes, hence which trips cross the area and where, differ.
+   */
+  cityNetwork?: { key: string; added: number; skipped: number; removedLinks: number };
   /** For area demand (AreaDemand.ts): veh/h by part. */
   components?: DemandComponents;
   /** Set when the plan is a demand version estimated from calibration counts (demand/odmeAssignment.ts): prior, datasets, iterations, change statistics. */
@@ -47,6 +52,8 @@ export interface DemandComponents {
   outsideArea: number;
   /** Trips of the area's activity that would cross the edge but have no drivable way to or from it (left out, reported). */
   noEdgeRoute?: number;
+  /** M-24 telemetry: balanced Furness through flow (veh/h) omitted below the 0.5 veh/h threshold (0 when redistributed). */
+  droppedThroughVph?: number;
   cordonPoints?: number;
   /** Edge roads whose flow came from the calibrated window (AreaDemand.CalibratedEdgeFlows). */
   calibratedCordonPoints?: number;
@@ -119,7 +126,16 @@ function vehiclesFromSplit(personTrips: number, split: ModeSplit): [VehicleKind,
  * Buildings with their own Activity Profile keep the user's trip numbers and
  * split (as person trips, divided by occupancy). Gateway flows are vehicles.
  */
-export function activityEndpoints(context: SimulationContext, bounds?: Bounds): { origins: ActivityEndpoint[]; destinations: ActivityEndpoint[] } {
+export interface StudyDemandOptions {
+  /** M-15 opt-in fix (default false): convert building Activity Profile multi-hour period shares to hourly rates. */
+  activityHourlyFix?: boolean;
+}
+
+export function activityEndpoints(
+  context: SimulationContext,
+  bounds?: Bounds,
+  options: StudyDemandOptions = {},
+): { origins: ActivityEndpoint[]; destinations: ActivityEndpoint[] } {
   const period = context.period ?? 'AM_Peak';
   const origins: ActivityEndpoint[] = [], destinations: ActivityEndpoint[] = [];
   const add = (role: 'origin' | 'destination', id: string, point: [number, number, number], vehicles: [VehicleKind, number][], gateway = false, spread?: [number, number, number][]) => {
@@ -142,7 +158,7 @@ export function activityEndpoints(context: SimulationContext, bounds?: Bounds): 
       addActivity(b.id, point, Math.max(0, b.residents ?? 0), Math.max(0, b.employees ?? 0));
       continue;
     }
-    for (const event of resolveBuildingTripEvents(b, DEFAULT_SPLIT)) {
+    for (const event of resolveBuildingTripEvents(b, DEFAULT_SPLIT, { hourlyFix: options.activityHourlyFix })) {
       if (event.period === period) add(event.role, b.id, point, vehiclesFromSplit(event.trips, event.modeSplit));
     }
   }
@@ -167,9 +183,13 @@ export function activityEndpoints(context: SimulationContext, bounds?: Bounds): 
   return { origins, destinations };
 }
 
-export function compileStudyDemand(context: SimulationContext, bounds?: Bounds): DemandPlan | null {
+export function compileStudyDemand(
+  context: SimulationContext,
+  bounds?: Bounds,
+  options: StudyDemandOptions = {},
+): DemandPlan | null {
   const period = context.period ?? 'AM_Peak';
-  const { origins, destinations } = activityEndpoints(context, bounds);
+  const { origins, destinations } = activityEndpoints(context, bounds, options);
   if (!origins.length && !destinations.length) return null;
   const trips: DemandPlan['trips'] = [];
   for (const origin of origins) {
@@ -252,9 +272,11 @@ function clipPolygon(polygon: [number, number, number][], bounds: Bounds): [numb
   return points;
 }
 
-export function demandContextKey(context: SimulationContext): string {
+export function demandContextKey(context: SimulationContext, options: StudyDemandOptions = {}): string {
+  const hourlyFix = options.activityHourlyFix === true;
   return contentKey({ period: context.period ?? 'AM_Peak',
-    buildings: context.buildings?.map(b => ({ id: b.id, coordinates: b.coordinates, accessPoints: b.accessPoints, residents: b.residents, employees: b.employees, events: resolveBuildingTripEvents(b, DEFAULT_SPLIT) })),
+    ...(hourlyFix ? { activityHourlyFix: true } : {}),
+    buildings: context.buildings?.map(b => ({ id: b.id, coordinates: b.coordinates, accessPoints: b.accessPoints, residents: b.residents, employees: b.employees, events: resolveBuildingTripEvents(b, DEFAULT_SPLIT, ...(hourlyFix ? [{ hourlyFix: true }] : [])) })),
     zones: context.zones?.map(z => ({ id: z.id, polygon: z.boundaryPolygon, population: z.totalPopulation, employment: z.totalEmployment })),
     gateways: context.gateways?.map(g => ({ id: g.id, coordinates: g.coordinates, inbound: g.inboundFlows, outbound: g.outboundFlows, modeSplit: g.modeSplit })) });
 }

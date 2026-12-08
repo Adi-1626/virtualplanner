@@ -10,6 +10,7 @@
  */
 
 import { defineConfig } from 'vitest/config';
+import { cpus } from 'os';
 import { resolve } from 'path';
 
 export default defineConfig({
@@ -49,10 +50,16 @@ export default defineConfig({
     },
 
     /**
-     * Individual test timeout (ms).  The StartupTest previously waited
-     * 20s for a live backend — now it's hermetic so 5s is ample.
+     * Individual test timeout (ms). Micro-simulation and property tests can take
+     * several seconds under parallel worker contention on slower Windows laptops.
      */
-    testTimeout: 10_000,
+    testTimeout: 30_000,
+
+    /**
+     * Cap worker processes so wall-clock micro-sim timing assertions are not distorted by
+     * 16+ concurrent workers contending for CPU cache and OS scheduling slices.
+     */
+    maxWorkers: Math.min(4, Math.max(1, cpus().length)),
   },
   resolve: {
     alias: {

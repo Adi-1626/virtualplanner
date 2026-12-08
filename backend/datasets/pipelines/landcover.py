@@ -127,7 +127,7 @@ def process() -> Path:
         mask &= wu > 0
         areas[k] = {"pixels": int(mask.sum()), "area_km2": round(mask.sum() * 100 / 1e6, 2),
                     "classes": class_areas(wu, 100.0, mask)}
-    (out / "class_areas.json").write_text(json.dumps({"zones": zone_meta, "areas": areas}, indent=2))
+    (out / "class_areas.json").write_text(json.dumps({"zones": zone_meta, "areas": areas}, indent=2), encoding="utf-8")
     validation = {"rasters": [raster_check(f4326), raster_check(f32643)], "zones": zone_meta,
                   "classes_present": sorted(int(v) for v in np.unique(wc) if v),
                   "built_up_pct": {k: v["classes"].get("Built-up", {}).get("pct") for k, v in areas.items()}}

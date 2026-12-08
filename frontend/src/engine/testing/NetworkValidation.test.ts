@@ -1,5 +1,6 @@
 import { SYNTHETIC_PARAMS } from '../calibration/syntheticDemandDecision';
 import { describe, it } from 'vitest';
+import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
 import { ObjectManager } from '../objects/ObjectManager';
@@ -163,24 +164,46 @@ describe.skipIf(!process.env.VAL24)('network-wide validation against observation
       for (let i = 0; i < 600; i++) {
         const s = mode.getState();
         if (s.osmRoads.status !== 'loading' && s.signals.status !== 'loading' && s.timeOfDay.status === 'ready' && s.edgeFlows.status !== 'loading' && s.estimatedTraffic.status !== 'loading' && s.area && s.section && s.screenlines
-          && (!synthetic || (s.demandModel.status !== 'loading' && mode.studyPlan()?.provenance.source === 'synthetic'))) return true;
+          && (!synthetic || (s.demandModel.status !== 'loading' && mode.studyPlan()?.provenance.source === 'synthetic'))) return { settled: true, polls: i + 1 };
         await sleep(200);
       }
-      return false;
+      return { settled: false, polls: 600 };
     };
     const runs = JSON.parse(fs.readFileSync(process.env.VAL24_RUNS!, 'utf8')) as { id: string; seedRoadIds: string[]; hour: number; range?: number; ways?: Record<string, number[]>; hours?: number[]; skipSim?: boolean }[];
     const only = process.env.VAL24_ONLY ? process.env.VAL24_ONLY.split(',') : null;
     for (const run of runs) {
       if (only && !only.includes(run.id)) continue;
       const t0 = Date.now();
+      const omRoadsBefore = om.getAll().filter(o => o.type === 'road').length;
       mode.setRange(run.range ?? 2000);
       run.seedRoadIds.forEach((id, i) => mode.selectRoad(id, i > 0));
       mode.setHour(run.hour);
-      const ok = await settle();
+      const s1 = await settle();
       await sleep(800);
-      await settle();
+      const s2 = await settle();
+      const ok = s1.settled && s2.settled;
+      const omRoadsAfter = om.getAll().filter(o => o.type === 'road').length;
       const st = mode.getState();
-      const row: Record<string, unknown> = { id: run.id, supply: supplySet?.name ?? null, supplyModel: mode.supplyModel, hypothetical: Object.keys(hypo).length ? hypo : null, hour: run.hour, settled: ok, seeds: mode.analysisSeeds, osmRoads: st.osmRoads, signals: st.signals, areaSegments: st.area?.segments.length, sectionName: st.section?.name };
+      const row: Record<string, unknown> = {
+        id: run.id, supply: supplySet?.name ?? null, supplyModel: mode.supplyModel,
+        hypothetical: Object.keys(hypo).length ? hypo : null, hour: run.hour, settled: ok,
+        seeds: mode.analysisSeeds, osmRoads: st.osmRoads, signals: st.signals,
+        areaSegments: st.area?.segments.length, sectionName: st.section?.name,
+        diagnostics: {
+          modelConfig: {
+            demandModel: synthetic ? 'synthetic' : 'area_estimate',
+            supplyModel: mode.supplyModel,
+            seeds: mode.analysisSeeds,
+            localCostFactor: synthetic && SYNTHETIC_PARAMS.localCostFactor ? SYNTHETIC_PARAMS.localCostFactor : null,
+          },
+          objectManagerRoadsBefore: omRoadsBefore,
+          objectManagerRoadsAfter: omRoadsAfter,
+          settle1Polls: s1.polls,
+          settle2Polls: s2.polls,
+          settle1TimedOut: !s1.settled,
+          settle2TimedOut: !s2.settled,
+        },
+      };
       const roadsMap = new Map((mode as unknown as { getRoads: () => DrivableObject[] }).getRoads().map(r => [r.id, r]));
       if (run.hours && st.area) {
         // Assignment-only sweep over hours: network-wide (area) speed from the user-equilibrium assignment
@@ -217,8 +240,15 @@ describe.skipIf(!process.env.VAL24)('network-wide validation against observation
             c.km += km; c.h += km / Math.max(1e-6, km / (a.timeS[i] / 3600)); c.h0 += l.t0 / 3600; c.vol = Math.max(c.vol, a.volVeh[i]);
           });
           const waysOut = run.ways ? Object.fromEntries(Object.entries(run.ways).map(([k, ws]) => [k, wayVolume(linkVph, ws)])) : undefined;
+          const demandVph = Math.round(trips.reduce((n, t) => n + t.vehiclesPerHour, 0));
+          const inputFingerprint = crypto.createHash('sha256').update(JSON.stringify({
+            id: run.id, seedRoadIds: run.seedRoadIds, range: run.range ?? 2000, hour: h,
+            synthetic, supplyModel: mode.supplyModel, areaSegments: area.segments.length,
+            cordonPoints: plan.provenance.components.cordonPoints, demandVph,
+          })).digest('hex').slice(0, 16);
           sweep.push({ hour: h, section: Object.fromEntries(Object.entries(secDir).map(([d, c]) => [d, { speed: c.h ? +(c.km / c.h).toFixed(2) : null, free: c.h0 ? +(c.km / c.h0).toFixed(2) : null, maxVph: Math.round(c.vol) }])),
-            ways: waysOut, components: plan.provenance.components, planVph: Math.round(plan.provenance.vehiclesPerHour), factor: +f.toFixed(4), demandVph: Math.round(trips.reduce((n, t) => n + t.vehiclesPerHour, 0)), unroutedVph: Math.round(a.unroutedVeh), gap: +a.relativeGap.toFixed(4),
+            ways: waysOut, components: plan.provenance.components, planVph: Math.round(plan.provenance.vehiclesPerHour), factor: +f.toFixed(4), demandVph, unroutedVph: Math.round(a.unroutedVeh), gap: +a.relativeGap.toFixed(4),
+            iterations: a.iterations, terminationReason: a.terminationReason, elapsedMs: a.elapsedMs, maxMs: a.maxMs, areaSegments: area.segments.length, inputFingerprint,
             speedKmh: vh ? +(vkm / vh).toFixed(2) : null, freeSpeedKmh: vh0 ? +(vkm / vh0).toFixed(2) : null, vkm: Math.round(vkm),
             byClass: Object.fromEntries(Object.entries(byClass).map(([k, c]) => [k, { km: +c.km.toFixed(1), vkm: Math.round(c.vkm), speed: c.vh ? +(c.vkm / c.vh).toFixed(2) : null, free: c.vh0 ? +(c.vkm / c.vh0).toFixed(2) : null }])) });
         }

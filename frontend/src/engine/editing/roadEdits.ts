@@ -282,6 +282,7 @@ export interface RoadEditStore {
   getById(id: string): CityObject | undefined;
   update(id: string, updates: Partial<CityObject>): void;
   synthesizeDefaultSections(r: RoadObject): RoadSectionProfile[];
+  batchSaves?<T>(fn: () => T): T;
 }
 export interface RoadEditHistory {
   pushDiff(diff: HistoryDiff): void;
@@ -305,7 +306,9 @@ export function commitRoadFieldEdit(objects: RoadEditStore, history: RoadEditHis
       const before = plan.map(p => objects.getById(p.id)!);
       history.pushDiff({ type: 'batch', description: `Update ${selected.name || selected.id} lanes (${plan.length} pieces)`,
         diffs: plan.map((p, i) => ({ type: 'update' as const, id: p.id, before: before[i], after: { ...before[i], ...p.updates } as CityObject })) });
-      for (const p of plan) objects.update(p.id, p.updates);
+      const applyUpdates = () => { for (const p of plan) objects.update(p.id, p.updates); };
+      if (objects.batchSaves) objects.batchSaves(applyUpdates);
+      else applyUpdates();
       return { ids: plan.map(p => p.id), selected: stored(objects, selected.id) ?? ({ ...selected, ...(plan.find(p => p.id === selected.id) ?? plan[0]).updates } as RoadObject) };
     }
   }

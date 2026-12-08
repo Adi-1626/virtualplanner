@@ -131,7 +131,7 @@ def acquire() -> list[Path]:
     links = download(MS_LINKS, d)
     want = quadkeys_for_bbox(PUNE_BBOX)
     ents = [links]
-    with open(d / links["filename"]) as f:
+    with open(d / links["filename"], encoding="utf-8") as f:
         for row in csv.DictReader(f):
             if row["QuadKey"] in want and row["Location"] == "India":
                 ents.append(download(row["Url"], d, f"India_qk{row['QuadKey']}.csv.gz",
@@ -142,7 +142,7 @@ def acquire() -> list[Path]:
     # Google Open Buildings v3
     d = raw_dir("google_open_buildings_v3")
     ents = [download(OB_THRESHOLDS, d), download(OB_TILES_INDEX, d, "tiles.geojson")]
-    tiles = json.loads((d / "tiles.geojson").read_text())
+    tiles = json.loads((d / "tiles.geojson").read_text(encoding="utf-8"))
     for ft in tiles["features"]:
         if shape(ft["geometry"]).intersects(box(*PUNE_BBOX)):
             tok = ft["properties"]["tile_id"]
@@ -150,7 +150,7 @@ def acquire() -> list[Path]:
             if not out.exists():
                 info = stream_filter_ob(OB_TILE_URL.format(token=tok), out)
             else:
-                info = json.loads((d / "manifest.json").read_text()).get("stream_info", {}) if (d / "manifest.json").exists() else {}
+                info = json.loads((d / "manifest.json").read_text(encoding="utf-8")).get("stream_info", {}) if (d / "manifest.json").exists() else {}
             ents.append(file_entry(out, url=OB_TILE_URL.format(token=tok), retrieved_at=now_ist(),
                                    notes=f"rows of S2 L4 tile {tok} ({ft['properties'].get('size_mb')} MB gz original, not stored) "
                                          "whose centroid lat/long fall in the study bbox; rows byte-identical to source",
@@ -190,7 +190,7 @@ def load_ms(raw: Path):
 
     geoms, conf, height, ids = [], [], [], []
     for p in sorted(raw.glob("India_qk*.csv.gz")):
-        with gzip.open(p, "rt") as f:
+        with gzip.open(p, "rt", encoding="utf-8") as f:
             for i, line in enumerate(f):
                 ft = json.loads(line)
                 g = shape(ft["geometry"])
@@ -255,7 +255,7 @@ def process() -> Path:
     ob_raw, ms_raw = _latest("google_open_buildings_v3"), _latest("ms_global_ml_buildings")
     src = {"google_open_buildings_v3": load_ob(ob_raw), "ms_global_ml_buildings": load_ms(ms_raw), "osm": load_osm()}
     thr = None
-    with open(ob_raw / "score_thresholds_s2_level_4.csv") as f:
+    with open(ob_raw / "score_thresholds_s2_level_4.csv", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             if row["s2_token"] == "3bd":
                 thr = {k: float(v) for k, v in row.items() if k.startswith("confidence_threshold")}
@@ -355,7 +355,7 @@ def process() -> Path:
         fgb.unlink()
     merged.to_file(fgb, driver="FlatGeobuf")
     stats["merged"] = merged.groupby(["source", "status"]).size().rename("n").reset_index().to_dict("records")
-    (out / "stats.json").write_text(json.dumps(stats, indent=2, default=float))
+    (out / "stats.json").write_text(json.dumps(stats, indent=2, default=float), encoding="utf-8")
     inputs = [p for d in (ob_raw, ms_raw) for p in d.iterdir() if p.suffix in (".csv", ".gz")] + [OSM_INDEX]
     write_processing(out, pipeline="datasets.pipelines.buildings", inputs=inputs,
                      parameters={"bbox": PUNE_BBOX, "centroid_filter": True, "iou_sample_n": SAMPLE_N, "seed": SEED,

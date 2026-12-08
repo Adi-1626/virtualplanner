@@ -107,3 +107,21 @@ def test_routes_status_and_proxy(client, tmp_path, monkeypatch):
     bad = client.get("/api/osm/overpass", params={"data": Q.replace("18.51", "18.53")})
     assert bad.status_code == 502 and bad.json()["detail"]["upstream"] is True and len(bad.json()["detail"]["attempts"]) == 2
     assert client.get("/api/osm/overpass", params={"data": "node(1,2,3,4);out;"}).status_code == 400
+
+
+def test_offline_mode_serves_cache_and_fails_fast_on_miss(tmp_path):
+    # Populate cache first while online, then switch proxy offline
+    online_proxy, calls_on, _ = proxy(tmp_path, [Res(200, ANSWER)])
+    body, _ = online_proxy.fetch(Q)
+    assert body == ANSWER and len(calls_on) == 1
+
+    off_proxy, calls_off, _ = proxy(tmp_path, [Res(200, ANSWER)], offline=True)
+    cached_body, cached_info = off_proxy.fetch(Q)
+    assert cached_body == ANSWER and cached_info["cache"] == "hit"
+    assert len(calls_off) == 0
+
+    with pytest.raises(UpstreamError) as err:
+        off_proxy.fetch(Q.replace("18.51", "18.59"))
+    assert "Offline mode" in str(err.value)
+    assert err.value.attempts == ["offline"]
+    assert len(calls_off) == 0

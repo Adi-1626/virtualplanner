@@ -176,7 +176,9 @@ html, body, #root {
 .cesium-viewer-fullscreenContainer { bottom: var(--sp-3) !important; right: var(--sp-3) !important; }
 .uos-shell:has(.uos-drawer) .cesium-viewer-fullscreenContainer { bottom: calc(40px + var(--sp-3)) !important; }
 .uos-shell:has(.uos-drawer.is-open) .cesium-viewer-fullscreenContainer { bottom: calc(var(--drawer-h) + var(--sp-3)) !important; }
-.cesium-viewer-bottom { display: none !important; /* credits are shown by Cesium's credit display elsewhere; logos hidden */ }
+.cesium-viewer-bottom { left: 84px !important; /* right of the compass, like the imagery notice */ bottom: 2px !important; padding-right: 0 !important; font-size: 10px; line-height: 1.2; opacity: .85; /* imagery attribution (Google/Bing logos, data providers) is required while their tiles show */ }
+.uos-shell:has(.uos-drawer) .cesium-viewer-bottom { bottom: calc(40px + 2px) !important; }
+.uos-shell:has(.uos-drawer.is-open) .cesium-viewer-bottom { bottom: calc(var(--drawer-h) + 2px) !important; }
 
 .selection-box { border: 1px dashed #6366f1; background: rgba(99, 102, 241, 0.15); position: absolute; pointer-events: none; z-index: 9999; }
 
@@ -339,6 +341,7 @@ button.uos-row:hover { background: var(--surface-2); }
   .uos-shell[data-inspector=open][data-context=open] .cesium-viewer-toolbar { left: calc(var(--ctx-tablet-w) + var(--sp-3)) !important; }
   .uos-shell[data-inspector=open][data-context=open] .cesium-viewer-fullscreenContainer { left: calc(var(--ctx-tablet-w) + 88px) !important; }
   .uos-shell[data-context=open] .uos-compass { left: calc(var(--ctx-tablet-w) + var(--sp-3)); }
+  .uos-shell[data-context=open] .cesium-viewer-bottom { left: calc(var(--ctx-tablet-w) + 84px) !important; }
   /* Imagery notice: right of the compass past the context overlay; with the inspector open (Cesium's fullscreen button
      then sits right of the compass) it moves above the compass, inside the visible strip of map */
   .uos-shell[data-context=open] .uos-imagery-notice { left: calc(var(--ctx-tablet-w) + 84px); max-width: min(340px, calc(100% - var(--ctx-tablet-w) - 150px)); }
@@ -378,6 +381,7 @@ button.uos-row:hover { background: var(--surface-2); }
   .uos-inspector > aside > .overflow-y-auto { overflow: visible; flex: none; }
   .uos-inspector > aside > :last-child:not(:first-child):not(.overflow-y-auto) { position: sticky; bottom: 0; z-index: 2; background: var(--surface-1); }
   .uos-shell:is([data-context=open], [data-inspector=open]) .uos-compass { bottom: calc(var(--sheet-h) + var(--sp-3)); }
+  .uos-shell:is([data-context=open], [data-inspector=open]) .cesium-viewer-bottom { bottom: calc(var(--sheet-h) + 2px) !important; }
   .uos-shell:is([data-context=open], [data-inspector=open]) .uos-toast { bottom: calc(var(--sheet-h) + 1rem); }
   .uos-shell:is([data-context=open], [data-inspector=open]) .cesium-viewer-fullscreenContainer { bottom: calc(var(--sheet-h) + .75rem) !important; }
   .uos-shell:is([data-context=open], [data-inspector=open]) .simulation-hud { display: none; }

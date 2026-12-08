@@ -84,13 +84,13 @@ def main(argv=None):
     a = p.parse_args(argv)
     csv.field_size_limit(sys.maxsize)
     rd = gc.raw_root() / SOURCE_ID / a.raw_date
-    man = json.loads((rd / "manifest.json").read_text())["files"]
+    man = json.loads((rd / "manifest.json").read_text(encoding="utf-8"))["files"]
     parts = sorted([e for e in man if e.get("ckan_dataset") == "pune-tree-census-2019"],
                    key=lambda e: int(e["ckan_resource_name"].rsplit(" ", 1)[-1]))
     out = gc.derived_dir(DATASET_ID, a.version or a.raw_date)
     path = out / "trees_pune.csv"
     stats, seen = Counter(), set()
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["lon", "lat"] + KEEP)
         for e in parts:

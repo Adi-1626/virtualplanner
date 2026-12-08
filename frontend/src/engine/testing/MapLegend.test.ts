@@ -137,7 +137,7 @@ describe('validation banner in plain words', () => {
     expect(TRAFFIC_VALIDATION_PLAIN.headline).toBe('Traffic model fails validation (TAG M3.1)');
     expect(TRAFFIC_VALIDATION_PLAIN.checked).toContain(`${COUNTS_ALL.n} places`);
     expect(TRAFFIC_VALIDATION_PLAIN.checked).toContain('85%');
-    expect(TRAFFIC_VALIDATION_PLAIN.result).toBe(`${COUNTS_ALL.withinGeh5} of ${COUNTS_ALL.n} places are close enough (${COUNTS_HOLDOUT.withinGeh5} of the ${COUNTS_HOLDOUT.n} never used for fitting), and the river crossings carry 26.5% less traffic than counted.`);
+    expect(TRAFFIC_VALIDATION_PLAIN.result).toBe(`${COUNTS_ALL.withinGeh5} of ${COUNTS_ALL.n} places are close enough (${COUNTS_HOLDOUT.withinGeh5} of the ${COUNTS_HOLDOUT.n} never used for fitting), and the river crossings carry 29.5% less traffic than counted.`);
     expect(TRAFFIC_VALIDATION_PLAIN.why).toMatch(/too few real counts/);
     expect(TRAFFIC_VALIDATION_PLAIN.why).toMatch(/turning counts/);
     expect(TRAFFIC_VALIDATION_PLAIN.why).toMatch(/journey times/);

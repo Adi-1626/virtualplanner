@@ -157,7 +157,7 @@ export const ToolSettings: React.FC<{ mode: EditingMode }> = ({ mode }) => {
   );
 
   if (mode === 'draw_underground') return <UndergroundToolSettings />;
-  if (mode === 'brush_junction_control' || mode === 'place_crossing' || mode === 'place_bus_stop' || mode === 'place_roadside' || mode === 'place_roundabout' || mode === 'draw_path')
+  if (mode === 'brush_junction_control' || mode === 'place_crossing' || mode === 'place_bus_stop' || mode === 'place_roundabout' || mode === 'draw_path')
     return <StreetToolSettingsPanel mode={mode} />;
   if (mode === 'import_osm') return <ImportAreaPanel />;
   return null;

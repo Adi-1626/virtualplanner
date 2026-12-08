@@ -169,8 +169,11 @@ export interface BuildingActivityProfile {
     other?: number;
   };
   tripGeneration?: {
+    /** Total 24-hour person trips across all modes for the building. */
     dailyTrips?: number;
+    /** Explicit AM peak-hour person trips (per hour, trips/h), overriding daily x share. */
     amPeakTrips?: number;
+    /** Explicit PM peak-hour person trips (per hour, trips/h), overriding daily x share. */
     pmPeakTrips?: number;
   };
 }

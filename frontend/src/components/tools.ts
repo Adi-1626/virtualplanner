@@ -15,7 +15,6 @@ import {
   Paintbrush,
   Footprints,
   Bus,
-  LampFloor,
   RotateCw,
   Bike,
   type LucideIcon
@@ -77,8 +76,6 @@ export const TOOLS: ToolDef[] = [
     description: 'Zebra, raised or signalised crossing on a road, with a refuge island; screened for width, refuge and spacing. A signalised one adds a signal in Simulate.' }),
   t({ mode: 'place_bus_stop', label: 'Place bus stop', shortLabel: 'Bus stop', icon: Bus, category: 'transit',
     description: 'Kerb-side, bay or BRT median stop on a road; screened for spacing, junction distance and the clear walkway. Bus lanes: road inspector.' }),
-  t({ mode: 'place_roadside', label: 'Place streetlights or street trees', shortLabel: 'Lights / trees', icon: LampFloor, category: 'roads',
-    description: 'A run of streetlights or street trees along one side of a road (count × spacing), screened against IRC:86 Table 5.6 and tree-pit rules.' }),
   t({ mode: 'draw_path', label: 'Draw footpath / cycle track / FOB / subway', shortLabel: 'Path', icon: Bike, category: 'roads',
     description: 'A standalone footpath, cycle track or shared path at ground level, as a foot-over-bridge or as a subway; screened against IRC:86 / IRC:11.' }),
   t({ mode: 'draw_flyover', label: 'Draw flyover', shortLabel: 'Flyover', icon: Spline, category: 'grade_separation', hotkey: '5',

@@ -122,7 +122,7 @@ def render_overlays(out: Path, hs, sl, valid, prof_utm, tr4326, shape4326) -> li
             "attribution": "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space "
                            "GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"}
     fm = out / "overlays.json"
-    fm.write_text(json.dumps(meta, indent=2))
+    fm.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return [fh, fs, fm]
 
 
@@ -238,7 +238,7 @@ def process() -> Path:
     streams = {"type": "FeatureCollection", "features": feats,
                "crs": {"type": "name", "properties": {"name": f"urn:ogc:def:crs:EPSG::{ENGINEERING_EPSG}"}}}
     fstr = out / "streams_derived_epsg32643.geojson"
-    fstr.write_text(json.dumps(streams))
+    fstr.write_text(json.dumps(streams), encoding="utf-8")
     # catchments for edge outlets with large contributing area (disjoint by construction)
     othr = km2_to_cells(OUTLET_THRESHOLD_KM2, UTM_RES)
     cand = H.drainage_outlets(fd_a, acc_a, valid, othr)
@@ -254,7 +254,7 @@ def process() -> Path:
         X, Y = tr * (x + 0.5, y + 0.5)
         outlets.append({"id": lid, "row": y, "col": x, "x": X, "y": Y, "area_km2": round(float(m.sum()) * UTM_RES ** 2 / 1e6, 2)})
     fcat = write_cog(out / "catchments_edge_outlets_epsg32643.tif", labels, pfd)
-    (out / "catchment_outlets.json").write_text(json.dumps(outlets, indent=2))
+    (out / "catchment_outlets.json").write_text(json.dumps(outlets, indent=2), encoding="utf-8")
     pysheds_cmp = compare_with_version(out.parent / PYSHEDS_VERSION, fd_a, acc_a, labels, valid, thr, len(feats))
 
     # ---- web overlays (EPSG:4326 PNG + bounds, for Explore) ----

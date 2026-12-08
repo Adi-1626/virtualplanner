@@ -1,11 +1,11 @@
 import type { CityObject, RoadObject, RoadSectionProfile, CarriagewayProfile, RoadsideProfile } from './types';
-import { objectToRow } from './objectRows';
+import { objectFromRow, objectToRow, type ObjectRow } from './objectRows';
 import { applyFlyoverElevationProfile } from './flyoverHelper';
 import { bridgeGeometry } from './bridgeElevation';
 import { remapRoadSections, repairRoadSections } from './roadSections';
 import { cacheGetMany, cachePutMany } from '../storage/localCache';
 import { BASE_SCENARIO_ID } from '../scenarios/ScenarioManager';
-import { apiPost, apiDelete, apiPostBatch, apiDeleteBatch } from '../../lib/api';
+import { apiGet, apiPost, apiDelete, apiPostBatch, apiDeleteBatch, ApiError } from '../../lib/api';
 import { showErrorToast } from '../../lib/errorToast';
 
 /** One entry of a proposal's change set as the backend returns it (docs/SCENARIOS_AND_VERSIONING.md). */
@@ -18,6 +18,78 @@ export interface ScenarioChange {
 }
 /** A write to a proposal's change set: its version of a base object, a tombstone, or back to the baseline's. */
 export interface ChangeWrite { objectId: string; op: 'modify' | 'delete' | 'revert'; object?: ReturnType<ObjectManager['schemaOf']> }
+
+/** Fired when one or more unpersisted writes fail and roll back to their confirmed persisted state. */
+export interface SaveReconciliationEvent {
+  scenarioId: string;
+  isHistoryReplay?: boolean;
+  reverted: { id: string; confirmed: CityObject | null }[];
+  revertedChanges: { id: string; confirmed: CityObject | null | undefined; resolvedView: CityObject | undefined }[];
+}
+
+type QueueItem =
+  | { kind: 'single'; coalescable: boolean; running?: boolean; send: () => Promise<boolean>; done: Promise<boolean>; resolve: (ok: boolean) => void }
+  | { kind: 'barrier'; running?: boolean; done: Promise<boolean> };
+
+interface BatchUpsertItem { id: string; target: CityObject; prevConfirmed: CityObject | null; targetScenarioId: string; viaAddMultiple: boolean }
+interface BatchDeleteItem {
+  id: string;
+  existing: CityObject;
+  prevConfirmed: CityObject | null;
+  targetScenarioId: string;
+  allowBase: boolean;
+  recordOsmDeletion: boolean;
+  viaDeleteMultiple: boolean;
+}
+interface BatchChangeItem {
+  scenarioId: string;
+  id: string;
+  write: ChangeWrite;
+  prevConfirmed: CityObject | null | undefined;
+}
+interface BatchCollector {
+  upserts: Map<string, BatchUpsertItem>;
+  deletes: Map<string, BatchDeleteItem>;
+  changes: Map<string, BatchChangeItem>;
+  isHistoryReplay?: boolean;
+}
+
+function cloneVal<T>(v: T): T {
+  return v == null ? v : structuredClone(v);
+}
+
+function stableNormalize(v: unknown): unknown {
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(stableNormalize);
+  const rec = v as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(rec).sort()) {
+    out[k] = stableNormalize(rec[k]);
+  }
+  return out;
+}
+
+function stableSchemaKey(row: Omit<Pick<ObjectRow, 'id' | 'type' | 'name' | 'layerId' | 'coordinates' | 'properties'>, never> & { scenarioId?: string }): string {
+  const { createdAt: _c, updatedAt: _u, ...restProps } = (row.properties ?? {}) as Record<string, unknown>;
+  void _c; void _u;
+  return JSON.stringify(stableNormalize({
+    id: row.id,
+    type: row.type,
+    name: row.name,
+    layerId: row.layerId,
+    scenarioId: row.scenarioId ?? BASE_SCENARIO_ID,
+    coordinates: row.coordinates,
+    properties: restProps,
+  }));
+}
+
+function httpStatusOf(err: unknown): number | null {
+  if (err instanceof ApiError) return err.status;
+  if (typeof err === 'object' && err !== null && typeof (err as { status?: unknown }).status === 'number') {
+    return (err as { status: number }).status;
+  }
+  return null;
+}
 
 /** Content of an object for comparing with the baseline's (its edit times and owning scenario left out). */
 function contentKey(o: CityObject): string {
@@ -88,56 +160,161 @@ export class ObjectManager {
     return objectToRow(obj);
   }
 
-  /**
-   * Each object's saves and deletes, sent one at a time in order: a create still in flight when the object is edited
-   * (or deleted) is followed by the edit's request, never raced by it, and edits made meanwhile are sent as one, the
-   * latest. Two saves of a new object at once both inserted it on the server (the second a UNIQUE-constraint 500), and
-   * an earlier save arriving last could overwrite a later edit.
-   */
-  private writes = new Map<string, { running: Promise<void>; next?: { send: () => Promise<void>; done: Promise<void>; resolve: () => void; reject: (e: unknown) => void } }>();
+  private queue = new Map<string, QueueItem[]>();
+  private opSeqs = new Map<string, number>();
+  private confirmedSeqs = new Map<string, number>();
+  private confirmedObjects = new Map<string, CityObject | null>();
+  private confirmedChanges = new Map<string, CityObject | null | undefined>();
+  private saveOutcomes = new Map<string, Promise<boolean>>();
+  private deleteOutcomes = new Map<string, Promise<boolean>>();
+  private lastSaveResults = new Map<string, boolean>();
+  private lastDeleteResults = new Map<string, boolean>();
+  private saveRollbackListeners: ((event: SaveReconciliationEvent) => void)[] = [];
+  private batchDepth = 0;
+  private activeBatch: BatchCollector | null = null;
+  private batchReplayDepth = 0;
+  private lastBatchSettlementPromise: Promise<boolean> | null = null;
 
-  private queueWrite(id: string, send: () => Promise<void>): Promise<void> {
-    const slot = this.writes.get(id);
-    if (!slot) {
-      const running = send().finally(() => this.nextWrite(id));
-      this.writes.set(id, { running });
-      return running;
+  public onSaveRollback(listener: (event: SaveReconciliationEvent) => void): () => void {
+    this.saveRollbackListeners.push(listener);
+    return () => {
+      this.saveRollbackListeners = this.saveRollbackListeners.filter(l => l !== listener);
+    };
+  }
+
+  private emitSaveRollback(event: SaveReconciliationEvent) {
+    for (const listener of this.saveRollbackListeners) listener(event);
+  }
+
+  private bumpSeq(key: string): number {
+    const next = (this.opSeqs.get(key) ?? 0) + 1;
+    this.opSeqs.set(key, next);
+    return next;
+  }
+
+  private isLatestSeq(key: string, seq: number): boolean {
+    return (this.opSeqs.get(key) ?? 0) === seq;
+  }
+
+  private advanceConfirmedObject(id: string, seq: number, value: CityObject | null) {
+    if (seq >= (this.confirmedSeqs.get(id) ?? 0)) {
+      this.confirmedSeqs.set(id, seq);
+      this.confirmedObjects.set(id, cloneVal(value));
     }
-    if (slot.next) {
-      // An edit already waiting is replaced by this later one: only the latest version is sent
-      slot.next.send = send;
-      return slot.next.done;
+  }
+
+  private advanceConfirmedChange(scenarioId: string, id: string, seq: number, value: CityObject | null | undefined) {
+    const k = changeKey(scenarioId, id);
+    if (seq >= (this.confirmedSeqs.get(k) ?? 0)) {
+      this.confirmedSeqs.set(k, seq);
+      this.confirmedChanges.set(k, cloneVal(value));
     }
-    let resolve!: () => void, reject!: (e: unknown) => void;
-    const done = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
-    slot.next = { send, done, resolve, reject };
+  }
+
+  private snapshotConfirmedObject(id: string): CityObject | null {
+    if (this.confirmedObjects.has(id)) return cloneVal(this.confirmedObjects.get(id)!);
+    const existing = this.objects.get(id);
+    if (existing) {
+      const snap = cloneVal(existing);
+      this.confirmedObjects.set(id, snap);
+      return cloneVal(snap);
+    }
+    this.confirmedObjects.set(id, null);
+    return null;
+  }
+
+  private snapshotConfirmedChange(scenarioId: string, id: string): CityObject | null | undefined {
+    const k = changeKey(scenarioId, id);
+    if (this.confirmedChanges.has(k)) return cloneVal(this.confirmedChanges.get(k));
+    const cur = this.overlays.get(scenarioId)?.get(id);
+    const snap = cur === undefined || cur === null ? cur : cloneVal(cur);
+    this.confirmedChanges.set(k, snap);
+    return cloneVal(snap);
+  }
+
+  private recordOutcome(map: Map<string, Promise<boolean>>, resultMap: Map<string, boolean>, key: string, promise: Promise<boolean>) {
+    resultMap.delete(key);
+    map.set(key, promise);
+    void promise.then((ok) => {
+      if (map.get(key) === promise) {
+        map.delete(key);
+        resultMap.set(key, ok);
+      }
+    });
+  }
+
+  private drainQueue(key: string) {
+    const list = this.queue.get(key);
+    if (!list || list.length === 0) {
+      this.queue.delete(key);
+      return;
+    }
+    const head = list[0];
+    if (head.running) return;
+    head.running = true;
+    const step = head.kind === 'single'
+      ? head.send().then(head.resolve, () => head.resolve(false))
+      : head.done.catch(() => false);
+    void step.finally(() => {
+      const q = this.queue.get(key);
+      if (q && q[0] === head) q.shift();
+      if (!q || q.length === 0) this.queue.delete(key);
+      else this.drainQueue(key);
+    });
+  }
+
+  private queueSingleWrite(key: string, coalescable: boolean, send: () => Promise<boolean>): Promise<boolean> {
+    let list = this.queue.get(key);
+    if (!list) {
+      list = [];
+      this.queue.set(key, list);
+    }
+    const tail = list[list.length - 1];
+    if (tail && !tail.running && tail.kind === 'single' && tail.coalescable && coalescable) {
+      tail.send = send;
+      return tail.done;
+    }
+    let resolve!: (ok: boolean) => void;
+    const done = new Promise<boolean>((res) => { resolve = res; });
+    list.push({ kind: 'single', coalescable, send, done, resolve });
+    this.drainQueue(key);
     return done;
   }
 
-  private nextWrite(id: string) {
-    const slot = this.writes.get(id);
-    if (!slot) return;
-    const next = slot.next;
-    if (!next) { this.writes.delete(id); return; }
-    slot.next = undefined;
-    slot.running = next.send().then(next.resolve, next.reject).finally(() => this.nextWrite(id));
-  }
-
-  /** Settles when no save or delete of these objects is in flight or waiting (their outcome is reported where sent). */
-  private async writesSettled(ids: string[]) {
-    for (;;) {
-      const pending = ids.map(id => this.writes.get(id)).filter(Boolean).map(s => (s!.next?.done ?? s!.running).catch(() => undefined));
-      if (pending.length === 0) return;
-      await Promise.all(pending);
+  private queueGroupWrite(keys: string[], send: () => Promise<boolean>): Promise<boolean> {
+    const unique = [...new Set(keys)];
+    if (unique.length === 0) return Promise.resolve(true);
+    const priors = unique.flatMap((k) => {
+      const q = this.queue.get(k);
+      return q && q.length ? [q[q.length - 1].done] : [];
+    });
+    // Start synchronously up to the first await when no prior write is pending on these keys
+    const barrierDone = priors.length ? Promise.allSettled(priors).then(() => send()) : send();
+    for (const k of unique) {
+      let list = this.queue.get(k);
+      if (!list) {
+        list = [];
+        this.queue.set(k, list);
+      }
+      list.push({ kind: 'barrier', done: barrierDone });
+      this.drainQueue(k);
     }
+    return barrierDone;
   }
 
   /** Whether a save or delete of this object is in flight or waiting (tests). */
-  public hasPendingWrite(id: string) { return this.writes.has(id); }
+  public hasPendingWrite(id: string) {
+    if (this.queue.has(id)) return true;
+    const suffix = `:${id}`;
+    for (const k of this.queue.keys()) {
+      if (k.startsWith('change:') && k.endsWith(suffix)) return true;
+    }
+    return false;
+  }
 
   public async syncPost(obj: CityObject) {
     const payload = this.mapToSchema(obj);
-    await this.queueWrite(obj.id, () => apiPost('/api/objects', payload).then(() => undefined));
+    await apiPost('/api/objects', payload);
   }
 
   /** Writes changes of a proposal to base objects (POST /api/scenarios/{id}/changes). Base rows are not written. */
@@ -146,21 +323,209 @@ export class ObjectManager {
     await apiPost(`/api/scenarios/${encodeURIComponent(scenarioId)}/changes`, changes);
   }
 
-  public async syncDelete(id: string) {
-    await this.queueWrite(id, () => apiDelete(`/api/objects/${id}`).then(() => undefined));
+  private isNotFoundError(err: unknown): boolean {
+    return (err instanceof ApiError && err.status === 404) || (typeof err === 'object' && err !== null && (err as { status?: number }).status === 404);
   }
 
-  public async syncDeleteMultiple(ids: string[]) {
-    // Sent after any single save of these objects still in flight, so a save arriving late cannot bring one back
-    // With nothing pending the request goes out at once, as before the per-object queue existed
-    if (ids.some(id => this.writes.has(id))) await this.writesSettled(ids);
-    await apiDeleteBatch('/api/objects', ids);
+  private shouldReconcileError(err: unknown): boolean {
+    const status = httpStatusOf(err);
+    if (status === null) return true; // network drop, connection reset, or RequestTimeoutError
+    return status === 408 || status === 502 || status === 503 || status === 504;
+  }
+
+  /**
+   * Resolves to true once the latest delete of `id` is saved (or the server no longer had it), false when the server
+   * refused or the request failed — the object is then back on the map, so the UI must not say "deleted".
+   */
+  public whenDeleteSettled(id: string): Promise<boolean> {
+    const pending = this.deleteOutcomes.get(id);
+    if (pending) return pending;
+    if (this.lastDeleteResults.has(id)) return Promise.resolve(this.lastDeleteResults.get(id)!);
+    return Promise.resolve(true);
+  }
+
+  /**
+   * Resolves to true once the latest save (create, update, or proposal change) of `id` persisted on the backend,
+   * or false if the write failed and was rolled back/reconciled.
+   */
+  public whenSaveSettled(id: string): Promise<boolean> {
+    const direct = this.saveOutcomes.get(id);
+    const active = this.getActiveScenarioId();
+    const activeKey = changeKey(active, id);
+    const change = active !== BASE_SCENARIO_ID ? this.saveOutcomes.get(activeKey) : undefined;
+    if (direct && change) return Promise.all([direct, change]).then(([a, b]) => a && b);
+    if (direct) return direct;
+    if (change) return change;
+    for (const [k, p] of this.saveOutcomes.entries()) {
+      if (k.endsWith(`:${id}`)) return p;
+    }
+    const lastDirect = this.lastSaveResults.get(id);
+    const lastChange = active !== BASE_SCENARIO_ID ? this.lastSaveResults.get(activeKey) : undefined;
+    if (lastDirect !== undefined && lastChange !== undefined) return Promise.resolve(lastDirect && lastChange);
+    if (lastDirect !== undefined) return Promise.resolve(lastDirect);
+    if (lastChange !== undefined) return Promise.resolve(lastChange);
+    return Promise.resolve(true);
+  }
+
+  /** Resolves to true if every currently pending save and delete succeeds, or false if any fails. */
+  public async whenAllSavesSettled(): Promise<boolean> {
+    for (;;) {
+      const pending = [...this.saveOutcomes.values(), ...this.deleteOutcomes.values()];
+      if (pending.length === 0) return true;
+      const results = await Promise.all(pending);
+      if (results.some(ok => !ok)) return false;
+      if (this.saveOutcomes.size === 0 && this.deleteOutcomes.size === 0) return true;
+    }
+  }
+
+  /** Groups all synchronous ObjectManager mutations inside `fn` into atomic backend batch requests. */
+  public batchSaves<T>(fn: () => T): T {
+    return this.runBatch(fn, false);
+  }
+
+  /** Internal helper used by HistoryManager to batch Undo/Redo mutations and await persistence settlement. */
+  public batchSavesWithSettlement<T>(fn: () => T): { result: T; settled: Promise<boolean> } {
+    this.batchReplayDepth++;
+    try {
+      const result = this.runBatch(fn, true);
+      const settled = this.lastBatchSettlementPromise ?? Promise.resolve(true);
+      this.lastBatchSettlementPromise = null;
+      return { result, settled };
+    } finally {
+      this.batchReplayDepth--;
+    }
+  }
+
+  private runBatch<T>(fn: () => T, isHistoryReplay: boolean): T {
+    const isOuter = this.batchDepth === 0;
+    if (isOuter) {
+      this.activeBatch = { upserts: new Map(), deletes: new Map(), changes: new Map(), isHistoryReplay };
+      this.lastBatchSettlementPromise = Promise.resolve(true);
+    } else if (isHistoryReplay && this.activeBatch) {
+      this.activeBatch.isHistoryReplay = true;
+    }
+    this.batchDepth++;
+    let completed = false;
+    try {
+      const res = fn();
+      completed = true;
+      return res;
+    } finally {
+      this.batchDepth--;
+      if (isOuter) {
+        const collector = this.activeBatch!;
+        this.activeBatch = null;
+        if (completed) {
+          this.lastBatchSettlementPromise = this.flushBatch(collector);
+        }
+      }
+    }
+  }
+
+  public async syncDelete(id: string, allowBase = false) {
+    const query = allowBase ? '?allow_base=true' : '';
+    await apiDelete(`/api/objects/${encodeURIComponent(id)}${query}`);
+  }
+
+  public async syncDeleteMultiple(ids: string[], allowBase = false) {
+    await apiDeleteBatch('/api/objects', ids, { allowBase });
   }
 
   public async syncPostMultiple(objs: CityObject[]) {
     const payload = objs.map(o => this.mapToSchema(o));
-    if (objs.some(o => this.writes.has(o.id))) await this.writesSettled(objs.map(o => o.id));
     await apiPostBatch('/api/objects/batch', payload);
+  }
+
+  private unpackStoredRow(row: ObjectRow): CityObject {
+    const existing = this.objects.get(row.id) ?? this.confirmedObjects.get(row.id);
+    const props = (row.properties ?? {}) as Record<string, unknown>;
+    const obj = objectFromRow(row);
+    if (!props.createdAt && existing?.createdAt) (obj as CityObject).createdAt = existing.createdAt;
+    if (obj.type === 'road') this.syncRoadProperties(obj as RoadObject);
+    return obj;
+  }
+
+  private async reconcileStoredObjects(
+    targets: { id: string; target: CityObject | null; op: 'upsert' | 'delete' }[],
+  ): Promise<Map<string, { confirmed: boolean; serverState: CityObject | null }> | null> {
+    if (targets.length === 0) return new Map();
+    const byId = new Map<string, ObjectRow>();
+    try {
+      if (targets.length === 1) {
+        try {
+          const row = await apiGet<ObjectRow>(`/api/objects/${encodeURIComponent(targets[0].id)}`, { timeoutMs: 4000 });
+          if (row && typeof row === 'object' && row.id === targets[0].id) byId.set(row.id, row);
+        } catch (err) {
+          if (!this.isNotFoundError(err)) return null;
+        }
+      } else {
+        for (let i = 0; i < targets.length; i += 200) {
+          const slice = targets.slice(i, i + 200);
+          const rows = await apiGet<ObjectRow[]>(
+            `/api/objects?ids=${encodeURIComponent(slice.map(t => t.id).join(','))}`,
+            { timeoutMs: 4000 },
+          );
+          if (!Array.isArray(rows)) return null;
+          for (const r of rows) {
+            if (r && typeof r === 'object' && typeof r.id === 'string') byId.set(r.id, r);
+          }
+        }
+      }
+    } catch {
+      return null;
+    }
+
+    const out = new Map<string, { confirmed: boolean; serverState: CityObject | null }>();
+    for (const t of targets) {
+      const row = byId.get(t.id);
+      if (t.op === 'delete') {
+        out.set(t.id, { confirmed: !row, serverState: row ? this.unpackStoredRow(row) : null });
+      } else {
+        const matched = !!row && !!t.target && stableSchemaKey(row) === stableSchemaKey(this.mapToSchema(t.target));
+        out.set(t.id, { confirmed: matched, serverState: row ? this.unpackStoredRow(row) : null });
+      }
+    }
+    return out;
+  }
+
+  private async reconcileScenarioChanges(
+    scenarioId: string,
+    targets: { id: string; write: ChangeWrite }[],
+  ): Promise<Map<string, { confirmed: boolean; serverState: CityObject | null | undefined }> | null> {
+    if (targets.length === 0) return new Map();
+    let rows: ScenarioChange[];
+    try {
+      rows = await apiGet<ScenarioChange[]>(`/api/scenario-changes?scenario_id=${encodeURIComponent(scenarioId)}`, { timeoutMs: 4000 });
+      if (!Array.isArray(rows)) return null;
+    } catch {
+      return null;
+    }
+
+    const byId = new Map<string, ScenarioChange>();
+    for (const c of rows) {
+      if (c && typeof c.objectId === 'string') byId.set(c.objectId, c);
+    }
+
+    const out = new Map<string, { confirmed: boolean; serverState: CityObject | null | undefined }>();
+    for (const t of targets) {
+      const sc = byId.get(t.id);
+      let confirmed = false;
+      if (t.write.op === 'revert') confirmed = !sc;
+      else if (t.write.op === 'delete') confirmed = sc?.op === 'delete';
+      else if (t.write.op === 'modify') {
+        confirmed = sc?.op === 'modify' && !!sc.object && !!t.write.object
+          && stableSchemaKey(sc.object) === stableSchemaKey(t.write.object);
+      }
+      const serverState: CityObject | null | undefined = !sc
+        ? undefined
+        : sc.op === 'delete'
+          ? null
+          : sc.object
+            ? this.unpack(sc.object, scenarioId)
+            : undefined;
+      out.set(t.id, { confirmed, serverState });
+    }
+    return out;
   }
 
   /** Ids of OpenStreetMap roads the user deleted. */
@@ -188,20 +553,85 @@ export class ObjectManager {
   /**
    * Adds objects (all at once: one update for the map and the network) and
    * waits until the backend has saved them, in chunks, a few at a time.
-   * Rejects if any chunk was not saved, so the caller can avoid recording
-   * work as done when it is not.
+   * Rejects if any chunk was not saved and rolls back/reconciles any unpersisted
+   * objects so local memory never retains phantom infrastructure.
    */
   public async addMultipleAndSave(objs: CityObject[], chunk = SAVE_CHUNK): Promise<void> {
     if (objs.length === 0) return;
-    this.addMultiple(objs, true);
-    const saved = objs.map(o => this.objects.get(o.id)!).filter(Boolean);
+    const preConfirmed = new Map<string, CityObject | null>();
+    const seqs = new Map<string, number>();
+    const prepared = objs.map(obj => this.prepareAddObject(obj));
+    for (const fresh of prepared) {
+      preConfirmed.set(fresh.id, this.snapshotConfirmedObject(fresh.id));
+      seqs.set(fresh.id, this.bumpSeq(fresh.id));
+      this.objects.set(fresh.id, fresh);
+    }
+    if (this.deletedOsm && prepared.some(o => this.deletedOsm!.has(o.id))) {
+      this.noteOsmDeletions(prepared.map(o => o.id), false);
+    }
+    if (prepared.some(o => o.type === 'road' && o.osmProvenance)) this.liftBridges();
+    this.notify(new Set(prepared.map(o => o.type)));
+
+    const saved = prepared.map(o => this.objects.get(o.id)!).filter(Boolean);
     const chunks: CityObject[][] = [];
     for (let i = 0; i < saved.length; i += chunk) chunks.push(saved.slice(i, i + chunk));
+
     let nextChunk = 0;
+    const failedChunks: CityObject[][] = [];
+    let firstError: unknown = null;
     const worker = async () => {
-      while (nextChunk < chunks.length) await this.syncPostMultiple(chunks[nextChunk++]);
+      while (nextChunk < chunks.length) {
+        const batch = chunks[nextChunk++];
+        const keys = batch.map(o => o.id);
+        const ok = await this.queueGroupWrite(keys, async () => {
+          try {
+            await this.syncPostMultiple(batch);
+            for (const o of batch) this.advanceConfirmedObject(o.id, seqs.get(o.id)!, o);
+            return true;
+          } catch (err) {
+            if (firstError === null) firstError = err;
+            failedChunks.push(batch);
+            return false;
+          }
+        });
+        void ok;
+      }
     };
     await Promise.all(Array.from({ length: Math.min(SAVES_AT_ONCE, chunks.length) }, worker));
+
+    if (firstError !== null) {
+      const failedItems = failedChunks.flat();
+      let reconciled: Map<string, { confirmed: boolean; serverState: CityObject | null }> | null = null;
+      if (this.shouldReconcileError(firstError)) {
+        reconciled = await this.reconcileStoredObjects(failedItems.map(o => ({ id: o.id, target: o, op: 'upsert' as const })));
+      }
+      const reverted: { id: string; confirmed: CityObject | null }[] = [];
+      const types = new Set<string>();
+      for (const o of failedItems) {
+        const seq = seqs.get(o.id)!;
+        const rec = reconciled?.get(o.id);
+        if (rec?.confirmed) {
+          this.advanceConfirmedObject(o.id, seq, o);
+          continue;
+        }
+        if (!this.isLatestSeq(o.id, seq)) continue;
+        const restore = rec ? rec.serverState : preConfirmed.get(o.id) ?? null;
+        this.confirmedSeqs.set(o.id, seq);
+        this.confirmedObjects.set(o.id, cloneVal(restore));
+        if (restore === null) this.objects.delete(o.id);
+        else this.objects.set(o.id, cloneVal(restore));
+        types.add(o.type);
+        reverted.push({ id: o.id, confirmed: cloneVal(restore) });
+      }
+      if (reverted.length > 0) {
+        if (failedItems.some(o => o.type === 'road' && o.osmProvenance)) this.liftBridges();
+        this.notify(types);
+        const sid = ownerOf(failedItems[0]);
+        this.emitSaveRollback({ scenarioId: sid, reverted, revertedChanges: [] });
+        showErrorToast(firstError, { context: 'save', prefix: 'Some objects could not be saved and were reverted:' });
+        throw firstError;
+      }
+    }
   }
 
   public onChange(callback: (changedTypes: Set<string>) => void) {
@@ -312,45 +742,99 @@ export class ObjectManager {
    * The proposal's version of a base object. An object with the baseline's content (Undo back to it, or an edit
    * undone by hand) drops the change, so the proposal shows the baseline object itself again.
    */
-  private putOverride(scenarioId: string, obj: CityObject, skipSync: boolean): CityObject {
+  private putOverride(scenarioId: string, obj: CityObject, skipSync: boolean, coalescable = false): CityObject {
     const base = this.objects.get(obj.id)!;
+    const prevConfirmed = this.snapshotConfirmedChange(scenarioId, obj.id);
     const overlay = this.overlayFor(scenarioId);
     let shown: CityObject;
     let write: ChangeWrite;
+    let overlayVal: CityObject | undefined;
     if (contentKey(obj) === contentKey(base)) {
       overlay.delete(obj.id);
+      overlayVal = undefined;
       shown = base;
       write = { objectId: obj.id, op: 'revert' };
     } else {
       shown = { ...obj, scenarioId } as CityObject;
       overlay.set(obj.id, shown);
+      overlayVal = shown;
       write = { objectId: obj.id, op: 'modify', object: this.mapToSchema(shown) };
     }
-    // One proposal change of one object at a time, latest last (p5-qa 2026-11-22: drawing a road across an OSM road sent
-    // two modifies of it at once; the server raced them into a UNIQUE-constraint 500 and "Save failed")
-    if (!skipSync) this.reportSync(this.queueWrite(changeKey(scenarioId, obj.id), () => this.syncChanges(scenarioId, [write])), 'Save failed: Unable to sync the proposal\'s change with backend server');
+    if (skipSync) {
+      const seq = this.bumpSeq(changeKey(scenarioId, obj.id));
+      this.advanceConfirmedChange(scenarioId, obj.id, seq, overlayVal);
+      return shown;
+    }
+    if (this.activeBatch) {
+      const k = changeKey(scenarioId, obj.id);
+      const existing = this.activeBatch.changes.get(k);
+      this.activeBatch.changes.set(k, {
+        scenarioId,
+        id: obj.id,
+        write,
+        prevConfirmed: existing ? existing.prevConfirmed : prevConfirmed,
+      });
+      return shown;
+    }
+    const seq = this.bumpSeq(changeKey(scenarioId, obj.id));
+    const settled = this.executeWritePlan({
+      scenarioId,
+      upserts: [],
+      deletes: [],
+      changes: [{ scenarioId, id: obj.id, write, prevConfirmed, seq }],
+      coalescable,
+    });
+    this.recordOutcome(this.saveOutcomes, this.lastSaveResults, obj.id, settled);
+    this.recordOutcome(this.saveOutcomes, this.lastSaveResults, changeKey(scenarioId, obj.id), settled);
     return shown;
   }
 
   private putTombstones(scenarioId: string, ids: string[], skipSync: boolean) {
+    if (ids.length === 0) return;
     const overlay = this.overlayFor(scenarioId);
-    for (const id of ids) overlay.set(id, null);
-    if (!skipSync && ids.length) {
-      const keys = ids.map(id => changeKey(scenarioId, id));
-      // After any change of these objects still in flight, so an earlier modify cannot land after the tombstone
-      const send = async () => {
-        if (keys.some(k => this.writes.has(k))) await this.writesSettled(keys);
-        await this.syncChanges(scenarioId, ids.map(objectId => ({ objectId, op: 'delete' as const })));
-      };
-      this.reportSync(send(), 'Delete failed: Unable to sync the proposal\'s change with backend server');
+    const prevById = new Map<string, CityObject | null | undefined>();
+    for (const id of ids) {
+      prevById.set(id, this.snapshotConfirmedChange(scenarioId, id));
+      overlay.set(id, null);
     }
-  }
-
-  private reportSync(p: Promise<unknown>, message: string) {
-    p.catch((e) => {
-      console.warn(`[ObjectManager] scenario change sync failed (${message}):`, e);
-      showErrorToast(e, { context: 'save' });
+    if (skipSync) {
+      for (const id of ids) {
+        const seq = this.bumpSeq(changeKey(scenarioId, id));
+        this.advanceConfirmedChange(scenarioId, id, seq, null);
+      }
+      return;
+    }
+    if (this.activeBatch) {
+      for (const id of ids) {
+        const k = changeKey(scenarioId, id);
+        const existing = this.activeBatch.changes.get(k);
+        this.activeBatch.changes.set(k, {
+          scenarioId,
+          id,
+          write: { objectId: id, op: 'delete' },
+          prevConfirmed: existing ? existing.prevConfirmed : prevById.get(id),
+        });
+      }
+      return;
+    }
+    const changes = ids.map(id => ({
+      scenarioId,
+      id,
+      write: { objectId: id, op: 'delete' as const },
+      prevConfirmed: prevById.get(id),
+      seq: this.bumpSeq(changeKey(scenarioId, id)),
+    }));
+    const settled = this.executeWritePlan({
+      scenarioId,
+      upserts: [],
+      deletes: [],
+      changes,
     });
+    for (const id of ids) {
+      this.recordOutcome(this.deleteOutcomes, this.lastDeleteResults, id, settled);
+      this.recordOutcome(this.saveOutcomes, this.lastSaveResults, id, settled);
+      this.recordOutcome(this.saveOutcomes, this.lastSaveResults, changeKey(scenarioId, id), settled);
+    }
   }
 
   /** Puts in the changes of proposals loaded from the backend (GET /api/scenario-changes); nothing is saved. */
@@ -358,8 +842,14 @@ export class ObjectManager {
     for (const c of changes) {
       const sid = c.scenarioId;
       if (!sid || sid === BASE_SCENARIO_ID) continue;
-      if (c.op === 'delete') this.overlayFor(sid).set(c.objectId, null);
-      else if (c.op === 'modify' && c.object) this.overlayFor(sid).set(c.objectId, this.unpack(c.object, sid));
+      if (c.op === 'delete') {
+        this.overlayFor(sid).set(c.objectId, null);
+        this.confirmedChanges.set(changeKey(sid, c.objectId), null);
+      } else if (c.op === 'modify' && c.object) {
+        const unpacked = this.unpack(c.object, sid);
+        this.overlayFor(sid).set(c.objectId, unpacked);
+        this.confirmedChanges.set(changeKey(sid, c.objectId), cloneVal(unpacked));
+      }
     }
   }
 
@@ -378,13 +868,34 @@ export class ObjectManager {
   public replaceScenarioState(scenarioId: string, changes: readonly ScenarioChange[]) {
     if (scenarioId === BASE_SCENARIO_ID) throw new Error('The baseline has no change set');
     const types = new Set<string>();
-    for (const o of [...this.objects.values()]) if (o.scenarioId === scenarioId) { this.objects.delete(o.id); types.add(o.type); }
+    for (const o of [...this.objects.values()]) {
+      if (o.scenarioId === scenarioId) {
+        this.objects.delete(o.id);
+        this.confirmedObjects.set(o.id, null);
+        types.add(o.type);
+      }
+    }
     for (const o of this.overlays.get(scenarioId)?.values() ?? []) if (o) types.add(o.type);
     this.overlays.delete(scenarioId);
+    const prefix = `change:${scenarioId}:`;
+    for (const k of [...this.confirmedChanges.keys()]) if (k.startsWith(prefix)) this.confirmedChanges.delete(k);
     for (const c of changes) {
-      if (c.op === 'add' && c.object) { const o = this.unpack(c.object, scenarioId); this.objects.set(o.id, o); types.add(o.type); }
-      else if (c.op === 'modify' && c.object) { const o = this.unpack(c.object, scenarioId); this.overlayFor(scenarioId).set(o.id, o); types.add(o.type); }
-      else if (c.op === 'delete') { this.overlayFor(scenarioId).set(c.objectId, null); const b = this.objects.get(c.objectId); if (b) types.add(b.type); }
+      if (c.op === 'add' && c.object) {
+        const o = this.unpack(c.object, scenarioId);
+        this.objects.set(o.id, o);
+        this.confirmedObjects.set(o.id, cloneVal(o));
+        types.add(o.type);
+      } else if (c.op === 'modify' && c.object) {
+        const o = this.unpack(c.object, scenarioId);
+        this.overlayFor(scenarioId).set(o.id, o);
+        this.confirmedChanges.set(changeKey(scenarioId, o.id), cloneVal(o));
+        types.add(o.type);
+      } else if (c.op === 'delete') {
+        this.overlayFor(scenarioId).set(c.objectId, null);
+        this.confirmedChanges.set(changeKey(scenarioId, c.objectId), null);
+        const b = this.objects.get(c.objectId);
+        if (b) types.add(b.type);
+      }
     }
     this.notify(types.size ? types : undefined);
   }
@@ -394,6 +905,8 @@ export class ObjectManager {
     const own = this.getAllStored().filter(o => o.scenarioId === scenarioId);
     const n = own.length + (this.overlays.get(scenarioId)?.size ?? 0);
     this.overlays.delete(scenarioId);
+    const prefix = `change:${scenarioId}:`;
+    for (const k of [...this.confirmedChanges.keys()]) if (k.startsWith(prefix)) this.confirmedChanges.delete(k);
     if (own.length) this.deleteMultiple(own, true);
     else this.notify();
     return n;
@@ -558,9 +1071,8 @@ export class ObjectManager {
     return { flyover: { feasibilityResult: feasibility, surfaceRoadIds: roadUpdates.map(u => u.id) } as any, roadUpdates };
   }
 
-  public add(obj: CityObject, skipSync = false) {
-    const cow = this.copyOnWrite(obj.id);
-    let fresh = {
+  private prepareAddObject(obj: CityObject): CityObject {
+    const fresh = {
       ...obj,
       createdAt: obj.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -575,6 +1087,12 @@ export class ObjectManager {
       // changed here, outside the history, Undo left those roads reduced (docs/OVERHAUL.md §27)
       if (!(fresh as any).feasibilityResult) Object.assign(fresh, this.flyoverFeasibility(fresh).flyover);
     }
+    return fresh;
+  }
+
+  public add(obj: CityObject, skipSync = false) {
+    const cow = this.copyOnWrite(obj.id);
+    const fresh = this.prepareAddObject(obj);
 
     if (cow) {
       // Putting a base object back in a proposal (Undo of a delete there), or the proposal's version of it
@@ -582,20 +1100,49 @@ export class ObjectManager {
       this.notify(new Set([fresh.type]));
       return;
     }
+
+    const prevConfirmed = this.snapshotConfirmedObject(obj.id);
     this.objects.set(obj.id, fresh);
     if (this.deletedOsm?.has(obj.id)) this.noteOsmDeletions([obj.id], false);
     this.notify(new Set([fresh.type]));
-    if (!skipSync) {
-      this.syncPost(fresh).catch((e) => {
-        console.warn('[ObjectManager] syncPost failed — connectionState updated:', e);
-        showErrorToast(e, { context: 'save' });
-      });
+
+    if (skipSync) {
+      const seq = this.bumpSeq(obj.id);
+      this.advanceConfirmedObject(obj.id, seq, fresh);
+      return;
     }
+    const targetScenarioId = ownerOf(fresh);
+    if (this.activeBatch) {
+      this.activeBatch.deletes.delete(obj.id);
+      const existing = this.activeBatch.upserts.get(obj.id);
+      this.activeBatch.upserts.set(obj.id, {
+        id: obj.id,
+        target: cloneVal(fresh),
+        prevConfirmed: existing ? existing.prevConfirmed : prevConfirmed,
+        targetScenarioId,
+        viaAddMultiple: existing?.viaAddMultiple ?? false,
+      });
+      return;
+    }
+    const seq = this.bumpSeq(obj.id);
+    const settled = this.executeWritePlan({
+      scenarioId: targetScenarioId,
+      upserts: [{ id: obj.id, target: cloneVal(fresh), prevConfirmed, seq }],
+      deletes: [],
+      changes: [],
+    });
+    this.recordOutcome(this.saveOutcomes, this.lastSaveResults, obj.id, settled);
   }
 
   public addMultiple(objs: CityObject[], skipSync = false) {
+    if (objs.length === 0) return;
+    if (!skipSync && !this.activeBatch && objs.some(o => this.copyOnWrite(o.id))) {
+      // Coordinate mixed proposal CoW overrides + stored adds in one batch plan
+      this.batchSaves(() => this.addMultiple(objs, false));
+      return;
+    }
     const freshObjs = objs.map(obj => {
-      let fresh = {
+      const fresh = {
         ...obj,
         createdAt: obj.createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -609,37 +1156,65 @@ export class ObjectManager {
       return fresh;
     });
 
-    const overridden: CityObject[] = [];
-    const stored = freshObjs.filter(obj => {
+    const stored: { fresh: CityObject; prevConfirmed: CityObject | null }[] = [];
+    for (const obj of freshObjs) {
       const cow = this.copyOnWrite(obj.id);
-      if (cow) { overridden.push(this.putOverride(cow, obj, skipSync)); return false; }
-      return true;
-    });
-    if (stored.length < freshObjs.length) {
-      stored.forEach(obj => this.objects.set(obj.id, obj));
-      if (stored.some(o => o.type === 'road' && o.osmProvenance)) this.liftBridges();
-      this.notify(new Set(freshObjs.map(o => o.type)));
-      if (!skipSync && stored.length > 0) this.syncPostMultiple(stored.map(obj => this.objects.get(obj.id)!)).catch((e) => {
-        console.warn('[ObjectManager] syncPostMultiple failed — connectionState updated:', e);
-        showErrorToast(e, { context: 'save' });
-      });
-      return;
+      if (cow) {
+        this.putOverride(cow, obj, skipSync);
+      } else {
+        const prevConfirmed = this.snapshotConfirmedObject(obj.id);
+        stored.push({ fresh: obj, prevConfirmed });
+      }
     }
-    freshObjs.forEach(obj => {
-      this.objects.set(obj.id, obj);
-    });
-    if (this.deletedOsm && freshObjs.some(o => this.deletedOsm!.has(o.id))) this.noteOsmDeletions(freshObjs.map(o => o.id), false);
+
+    for (const { fresh } of stored) this.objects.set(fresh.id, fresh);
+    if (this.deletedOsm && stored.some(({ fresh }) => this.deletedOsm!.has(fresh.id))) {
+      this.noteOsmDeletions(stored.map(({ fresh }) => fresh.id), false);
+    }
     // New OSM bridges get their deck heights, and their approaches may be among these roads
-    if (freshObjs.some(o => o.type === 'road' && o.osmProvenance)) this.liftBridges();
+    if (stored.some(({ fresh }) => fresh.type === 'road' && fresh.osmProvenance)) this.liftBridges();
 
     this.notify(new Set(freshObjs.map(o => o.type)));
 
-    if (!skipSync && freshObjs.length > 0) {
-      this.syncPostMultiple(freshObjs.map(obj => this.objects.get(obj.id)!)).catch((e) => {
-        console.warn('[ObjectManager] syncPostMultiple failed — connectionState updated:', e);
-        showErrorToast(e, { context: 'save' });
-      });
+    if (stored.length === 0) return;
+    if (skipSync) {
+      for (const { fresh } of stored) {
+        const current = this.objects.get(fresh.id) ?? fresh;
+        const seq = this.bumpSeq(fresh.id);
+        this.advanceConfirmedObject(fresh.id, seq, current);
+      }
+      return;
     }
+
+    if (this.activeBatch) {
+      for (const { fresh, prevConfirmed } of stored) {
+        const current = this.objects.get(fresh.id) ?? fresh;
+        this.activeBatch.deletes.delete(fresh.id);
+        const existing = this.activeBatch.upserts.get(fresh.id);
+        this.activeBatch.upserts.set(fresh.id, {
+          id: fresh.id,
+          target: cloneVal(current),
+          prevConfirmed: existing ? existing.prevConfirmed : prevConfirmed,
+          targetScenarioId: ownerOf(current),
+          viaAddMultiple: true,
+        });
+      }
+      return;
+    }
+
+    const upserts = stored.map(({ fresh, prevConfirmed }) => {
+      const current = this.objects.get(fresh.id) ?? fresh;
+      return { id: fresh.id, target: cloneVal(current), prevConfirmed, seq: this.bumpSeq(fresh.id) };
+    });
+    const scenarioId = ownerOf(upserts[0].target);
+    const settled = this.executeWritePlan({
+      scenarioId,
+      upserts,
+      deletes: [],
+      changes: [],
+      useBatchUpsert: true,
+    });
+    for (const u of upserts) this.recordOutcome(this.saveOutcomes, this.lastSaveResults, u.id, settled);
   }
 
   /**
@@ -670,21 +1245,45 @@ export class ObjectManager {
 
     if (cow) {
       // A base object edited in a proposal: copied on write into the proposal, the baseline row stays as it is
-      this.putOverride(cow, updated, skipSync);
+      this.putOverride(cow, updated, skipSync, true);
       this.notify(new Set([updated.type]));
       return;
     }
+
+    const prevConfirmed = this.snapshotConfirmedObject(id);
     this.objects.set(id, updated);
     this.notify(new Set([updated.type]));
-    if (!skipSync) {
-      this.syncPost(updated).catch((e) => {
-        console.warn('[ObjectManager] syncPost (update) failed — connectionState updated:', e);
-        showErrorToast(e, { context: 'save' });
-      });
+
+    if (skipSync) {
+      const seq = this.bumpSeq(id);
+      this.advanceConfirmedObject(id, seq, updated);
+      return;
     }
+    const targetScenarioId = ownerOf(updated);
+    if (this.activeBatch) {
+      this.activeBatch.deletes.delete(id);
+      const prevEntry = this.activeBatch.upserts.get(id);
+      this.activeBatch.upserts.set(id, {
+        id,
+        target: cloneVal(updated),
+        prevConfirmed: prevEntry ? prevEntry.prevConfirmed : prevConfirmed,
+        targetScenarioId,
+        viaAddMultiple: prevEntry?.viaAddMultiple ?? false,
+      });
+      return;
+    }
+    const seq = this.bumpSeq(id);
+    const settled = this.executeWritePlan({
+      scenarioId: targetScenarioId,
+      upserts: [{ id, target: cloneVal(updated), prevConfirmed, seq }],
+      deletes: [],
+      changes: [],
+      coalescable: true,
+    });
+    this.recordOutcome(this.saveOutcomes, this.lastSaveResults, id, settled);
   }
 
-  public delete(id: string, skipSync = false) {
+  public delete(id: string, skipSync = false, opts: { allowBase?: boolean } = {}) {
     const cow = this.copyOnWrite(id);
     if (cow) {
       // A base object deleted in a proposal: a tombstone there; the baseline and the device's OSM deletion list keep it
@@ -696,16 +1295,41 @@ export class ObjectManager {
     }
     const existing = this.objects.get(id);
     if (existing) {
+      const prevConfirmed = this.snapshotConfirmedObject(id);
       this.objects.delete(id);
       if (existing.scenarioId === BASE_SCENARIO_ID) this.noteOsmDeletions([id], true);
       if (existing.type === 'road' && existing.osmProvenance) this.liftBridges();
       this.notify(new Set([existing.type]));
-      if (!skipSync) {
-        this.syncDelete(id).catch((e) => {
-          console.warn('[ObjectManager] syncDelete failed — connectionState updated:', e);
-          showErrorToast(e, { context: 'save' });
-        });
+      if (skipSync) {
+        const seq = this.bumpSeq(id);
+        this.advanceConfirmedObject(id, seq, null);
+        return;
       }
+      const allowBase = opts.allowBase === true;
+      const targetScenarioId = ownerOf(existing);
+      if (this.activeBatch) {
+        this.activeBatch.upserts.delete(id);
+        const prevDel = this.activeBatch.deletes.get(id);
+        this.activeBatch.deletes.set(id, {
+          id,
+          existing: cloneVal(existing),
+          prevConfirmed: prevDel ? prevDel.prevConfirmed : prevConfirmed,
+          targetScenarioId,
+          allowBase: allowBase || (prevDel?.allowBase ?? false),
+          recordOsmDeletion: existing.scenarioId === BASE_SCENARIO_ID,
+          viaDeleteMultiple: prevDel?.viaDeleteMultiple ?? false,
+        });
+        return;
+      }
+      const seq = this.bumpSeq(id);
+      const settled = this.executeWritePlan({
+        scenarioId: targetScenarioId,
+        upserts: [],
+        deletes: [{ id, existing: cloneVal(existing), prevConfirmed, seq, allowBase, recordOsmDeletion: existing.scenarioId === BASE_SCENARIO_ID, useBatchDelete: false }],
+        changes: [],
+      });
+      this.recordOutcome(this.deleteOutcomes, this.lastDeleteResults, id, settled);
+      this.recordOutcome(this.saveOutcomes, this.lastSaveResults, id, settled);
     }
   }
 
@@ -714,51 +1338,452 @@ export class ObjectManager {
    * loads do not bring them back; undoing an import, or replacing pieces of a way with the whole way, is not a
    * deletion by the user and passes false (docs/OVERHAUL.md §19).
    */
-  public deleteMultiple(objs: CityObject[], skipSync = false, recordOsmDeletion = true) {
-    let changed = false;
-    const idsToSync: string[] = [];
+  public deleteMultiple(objs: CityObject[], skipSync = false, recordOsmDeletion = true, opts: { allowBase?: boolean } = {}) {
+    if (objs.length === 0) return;
     const active = this.getActiveScenarioId();
     if (active !== BASE_SCENARIO_ID) {
       // Base objects are never removed from the store inside a proposal: the visible ones get tombstones there
       const baseOwned = objs.filter(o => this.copyOnWrite(o.id));
       if (baseOwned.length) {
-        const tomb = baseOwned.filter(o => this.getById(o.id));
-        if (tomb.length) this.putTombstones(active, tomb.map(o => o.id), skipSync);
-        const ids = new Set(baseOwned.map(o => o.id));
-        const rest = objs.filter(o => !ids.has(o.id));
-        if (rest.length) this.deleteMultiple(rest, skipSync, recordOsmDeletion);
-        else if (tomb.length) this.notify(new Set(tomb.map(o => o.type)));
+        const run = () => {
+          const tomb = baseOwned.filter(o => this.getById(o.id));
+          if (tomb.length) this.putTombstones(active, tomb.map(o => o.id), skipSync);
+          const ids = new Set(baseOwned.map(o => o.id));
+          const rest = objs.filter(o => !ids.has(o.id));
+          if (rest.length) this.deleteMultiple(rest, skipSync, recordOsmDeletion, opts);
+          else if (tomb.length) this.notify(new Set(tomb.map(o => o.type)));
+        };
+        if (!skipSync && !this.activeBatch) this.batchSaves(run);
+        else run();
         return;
       }
     }
 
+    const removed: { existing: CityObject; prevConfirmed: CityObject | null }[] = [];
     objs.forEach(obj => {
-      if (this.objects.has(obj.id)) {
+      const existing = this.objects.get(obj.id);
+      if (existing) {
+        const prevConfirmed = this.snapshotConfirmedObject(obj.id);
         this.objects.delete(obj.id);
-        idsToSync.push(obj.id);
-        changed = true;
+        removed.push({ existing, prevConfirmed });
       }
     });
 
-    if (changed) {
-      if (recordOsmDeletion) this.noteOsmDeletions(objs.filter(o => o.scenarioId === BASE_SCENARIO_ID).map(o => o.id), true);
+    if (removed.length > 0) {
+      if (recordOsmDeletion) this.noteOsmDeletions(removed.filter(({ existing }) => existing.scenarioId === BASE_SCENARIO_ID).map(({ existing }) => existing.id), true);
       // Heights round what went are worked out again, as when roads are added: an approach to a deleted deck goes
       // back down, and the whole way that replaced a clipped piece gets the heights it has without the piece
       // (worked out with both present, they differed from a direct import's by up to 1 m: docs/OVERHAUL.md §21)
-      if (objs.some(o => o.type === 'road' && o.osmProvenance)) this.liftBridges();
-      this.notify(new Set(objs.map(o => o.type)));
-      if (!skipSync && idsToSync.length > 0) {
-        this.syncDeleteMultiple(idsToSync).catch((e) => {
-          console.warn('[ObjectManager] syncDeleteMultiple failed — connectionState updated:', e);
-          showErrorToast(e, { context: 'save' });
-        });
+      if (removed.some(({ existing }) => existing.type === 'road' && existing.osmProvenance)) this.liftBridges();
+      this.notify(new Set(removed.map(({ existing }) => existing.type)));
+      if (skipSync) {
+        for (const { existing } of removed) {
+          const seq = this.bumpSeq(existing.id);
+          this.advanceConfirmedObject(existing.id, seq, null);
+        }
+        return;
+      }
+      const allowBase = opts.allowBase === true;
+      if (this.activeBatch) {
+        for (const { existing, prevConfirmed } of removed) {
+          this.activeBatch.upserts.delete(existing.id);
+          const prevDel = this.activeBatch.deletes.get(existing.id);
+          this.activeBatch.deletes.set(existing.id, {
+            id: existing.id,
+            existing: cloneVal(existing),
+            prevConfirmed: prevDel ? prevDel.prevConfirmed : prevConfirmed,
+            targetScenarioId: ownerOf(existing),
+            allowBase: allowBase || (prevDel?.allowBase ?? false),
+            recordOsmDeletion: recordOsmDeletion && existing.scenarioId === BASE_SCENARIO_ID,
+            viaDeleteMultiple: true,
+          });
+        }
+        return;
+      }
+      const deletes = removed.map(({ existing, prevConfirmed }) => ({
+        id: existing.id,
+        existing: cloneVal(existing),
+        prevConfirmed,
+        seq: this.bumpSeq(existing.id),
+        allowBase,
+        recordOsmDeletion: recordOsmDeletion && existing.scenarioId === BASE_SCENARIO_ID,
+        useBatchDelete: true,
+      }));
+      const settled = this.executeWritePlan({
+        scenarioId: ownerOf(removed[0].existing),
+        upserts: [],
+        deletes,
+        changes: [],
+      });
+      for (const d of deletes) {
+        this.recordOutcome(this.deleteOutcomes, this.lastDeleteResults, d.id, settled);
+        this.recordOutcome(this.saveOutcomes, this.lastSaveResults, d.id, settled);
       }
     }
+  }
+
+  private flushBatch(collector: BatchCollector): Promise<boolean> {
+    const upserts = [...collector.upserts.values()].map(u => ({
+      id: u.id,
+      target: u.target,
+      prevConfirmed: u.prevConfirmed,
+      seq: this.bumpSeq(u.id),
+    }));
+    const deletes = [...collector.deletes.values()].map(d => ({
+      id: d.id,
+      existing: d.existing,
+      prevConfirmed: d.prevConfirmed,
+      seq: this.bumpSeq(d.id),
+      allowBase: d.allowBase,
+      recordOsmDeletion: d.recordOsmDeletion,
+      useBatchDelete: d.viaDeleteMultiple || collector.deletes.size > 1,
+    }));
+    const changes = [...collector.changes.values()].map(c => ({
+      scenarioId: c.scenarioId,
+      id: c.id,
+      write: c.write,
+      prevConfirmed: c.prevConfirmed,
+      seq: this.bumpSeq(changeKey(c.scenarioId, c.id)),
+    }));
+    if (upserts.length === 0 && deletes.length === 0 && changes.length === 0) {
+      return Promise.resolve(true);
+    }
+
+    const scenarioId =
+      changes[0]?.scenarioId ??
+      collector.upserts.values().next().value?.targetScenarioId ??
+      collector.deletes.values().next().value?.targetScenarioId ??
+      this.getActiveScenarioId();
+
+    const viaAddMultiple = [...collector.upserts.values()].some(u => u.viaAddMultiple);
+    const settled = this.executeWritePlan({
+      scenarioId,
+      upserts,
+      deletes,
+      changes,
+      useBatchUpsert: viaAddMultiple || upserts.length > 1,
+      isHistoryReplay: collector.isHistoryReplay,
+    });
+    for (const u of upserts) this.recordOutcome(this.saveOutcomes, this.lastSaveResults, u.id, settled);
+    for (const d of deletes) {
+      this.recordOutcome(this.deleteOutcomes, this.lastDeleteResults, d.id, settled);
+      this.recordOutcome(this.saveOutcomes, this.lastSaveResults, d.id, settled);
+    }
+    for (const c of changes) {
+      this.recordOutcome(this.saveOutcomes, this.lastSaveResults, c.id, settled);
+      this.recordOutcome(this.saveOutcomes, this.lastSaveResults, changeKey(c.scenarioId, c.id), settled);
+      if (c.write.op === 'delete') this.recordOutcome(this.deleteOutcomes, this.lastDeleteResults, c.id, settled);
+    }
+    return settled;
+  }
+
+  private executeWritePlan(plan: {
+    scenarioId: string;
+    upserts: { id: string; target: CityObject; prevConfirmed: CityObject | null; seq: number }[];
+    deletes: { id: string; existing: CityObject; prevConfirmed: CityObject | null; seq: number; allowBase: boolean; recordOsmDeletion: boolean; useBatchDelete: boolean }[];
+    changes: { scenarioId: string; id: string; write: ChangeWrite; prevConfirmed: CityObject | null | undefined; seq: number }[];
+    useBatchUpsert?: boolean;
+    coalescable?: boolean;
+    isHistoryReplay?: boolean;
+  }): Promise<boolean> {
+    const allKeys = [
+      ...plan.upserts.map(u => u.id),
+      ...plan.deletes.map(d => d.id),
+      ...plan.changes.map(c => changeKey(c.scenarioId, c.id)),
+    ];
+
+    const run = async (): Promise<boolean> => {
+      const committedUpserts: typeof plan.upserts = [];
+      const committedDeletes: typeof plan.deletes = [];
+      const committedChanges: typeof plan.changes = [];
+      const failedUpserts: typeof plan.upserts = [];
+      const failedDeletes: typeof plan.deletes = [];
+      const failedChanges: typeof plan.changes = [];
+      const failedChangeScenarios = new Set<string>();
+
+      const byScenario = new Map<string, typeof plan.changes>();
+      for (const c of plan.changes) {
+        const list = byScenario.get(c.scenarioId) ?? [];
+        list.push(c);
+        byScenario.set(c.scenarioId, list);
+      }
+
+      const tasks: Promise<{ kind: 'upserts' | 'deletes' | 'changes'; sid?: string; ok: boolean; err?: unknown }>[] = [];
+
+      if (plan.upserts.length > 0) {
+        const payloadObjs = plan.upserts.map(u => this.objects.get(u.id) ?? u.target);
+        const p = (!plan.useBatchUpsert && payloadObjs.length === 1)
+          ? this.syncPost(payloadObjs[0])
+          : this.syncPostMultiple(payloadObjs);
+        tasks.push(p.then(() => ({ kind: 'upserts' as const, ok: true }), (e) => ({ kind: 'upserts' as const, ok: false, err: e })));
+      }
+
+      for (const [sid, list] of byScenario.entries()) {
+        const p = this.syncChanges(sid, list.map(c => c.write));
+        tasks.push(p.then(() => ({ kind: 'changes' as const, sid, ok: true }), (e) => ({ kind: 'changes' as const, sid, ok: false, err: e })));
+      }
+
+      if (plan.deletes.length > 0) {
+        const allowBase = plan.deletes.some(d => d.allowBase);
+        const p = (!plan.deletes[0].useBatchDelete && plan.deletes.length === 1)
+          ? this.syncDelete(plan.deletes[0].id, allowBase)
+          : this.syncDeleteMultiple(plan.deletes.map(d => d.id), allowBase);
+        tasks.push(p.then(
+          () => ({ kind: 'deletes' as const, ok: true }),
+          (e) => this.isNotFoundError(e) ? ({ kind: 'deletes' as const, ok: true }) : ({ kind: 'deletes' as const, ok: false, err: e }),
+        ));
+      }
+
+      const outcomes = await Promise.all(tasks);
+      let firstErr: unknown = null;
+      let storedErr: unknown = null;
+      const changeErrs = new Map<string, unknown>();
+
+      for (const o of outcomes) {
+        if (o.ok) {
+          if (o.kind === 'upserts') committedUpserts.push(...plan.upserts);
+          else if (o.kind === 'deletes') committedDeletes.push(...plan.deletes);
+          else if (o.kind === 'changes' && o.sid) committedChanges.push(...(byScenario.get(o.sid) ?? []));
+        } else {
+          if (firstErr === null) firstErr = o.err;
+          if (o.kind === 'upserts') { failedUpserts.push(...plan.upserts); storedErr ??= o.err; }
+          else if (o.kind === 'deletes') { failedDeletes.push(...plan.deletes); storedErr ??= o.err; }
+          else if (o.kind === 'changes' && o.sid) {
+            failedChanges.push(...(byScenario.get(o.sid) ?? []));
+            failedChangeScenarios.add(o.sid);
+            changeErrs.set(o.sid, o.err);
+          }
+        }
+      }
+
+      for (const u of committedUpserts) this.advanceConfirmedObject(u.id, u.seq, u.target);
+      for (const d of committedDeletes) this.advanceConfirmedObject(d.id, d.seq, null);
+      for (const c of committedChanges) {
+        const val = c.write.op === 'revert'
+          ? undefined
+          : c.write.op === 'delete'
+            ? null
+            : this.overlays.get(c.scenarioId)?.get(c.id);
+        this.advanceConfirmedChange(c.scenarioId, c.id, c.seq, val);
+      }
+
+      if (failedUpserts.length === 0 && failedDeletes.length === 0 && failedChanges.length === 0) {
+        return true;
+      }
+
+      const err = firstErr;
+      // Filter to latest-sequence items so superseded queued edits are never rolled back
+      const activeUpserts = failedUpserts.filter(u => this.isLatestSeq(u.id, u.seq));
+      const activeDeletes = failedDeletes.filter(d => this.isLatestSeq(d.id, d.seq));
+      const activeChanges = failedChanges.filter(c => this.isLatestSeq(changeKey(c.scenarioId, c.id), c.seq));
+
+      if (activeUpserts.length === 0 && activeDeletes.length === 0 && activeChanges.length === 0) {
+        console.warn('[ObjectManager] Superseded write failed — newer edit queued:', err);
+        return false;
+      }
+
+      // If the response may have been lost after server commit, reconcile against persisted backend state first
+      let storedReconcile: Map<string, { confirmed: boolean; serverState: CityObject | null }> | null = null;
+      const changesReconcile = new Map<string, Map<string, { confirmed: boolean; serverState: CityObject | null | undefined }>>();
+      if ((activeUpserts.length > 0 || activeDeletes.length > 0) && this.shouldReconcileError(storedErr)) {
+        const recTargets = [
+          ...activeUpserts.map(u => ({ id: u.id, target: u.target, op: 'upsert' as const })),
+          ...activeDeletes.map(d => ({ id: d.id, target: null, op: 'delete' as const })),
+        ];
+        storedReconcile = await this.reconcileStoredObjects(recTargets);
+      }
+      for (const sid of failedChangeScenarios) {
+        const sErr = changeErrs.get(sid);
+        if (!this.shouldReconcileError(sErr)) continue;
+        const failedList = activeChanges.filter(c => c.scenarioId === sid);
+        if (failedList.length === 0) continue;
+        const rec = await this.reconcileScenarioChanges(sid, failedList.map(c => ({ id: c.id, write: c.write })));
+        if (rec) changesReconcile.set(sid, rec);
+      }
+
+      const rollBackUpserts: { id: string; target: CityObject | null; seq: number; prevType: string; hadOsm?: boolean }[] = [];
+      const rollBackDeletes: { id: string; target: CityObject | null; existing: CityObject; seq: number; recordOsmDeletion: boolean }[] = [];
+      const rollBackChanges: { scenarioId: string; id: string; target: CityObject | null | undefined; seq: number; prevType?: string }[] = [];
+
+      for (const u of activeUpserts) {
+        const rec = storedReconcile?.get(u.id);
+        if (rec?.confirmed) {
+          this.advanceConfirmedObject(u.id, u.seq, u.target);
+        } else {
+          const target = rec ? rec.serverState : u.prevConfirmed;
+          rollBackUpserts.push({ id: u.id, target: cloneVal(target), seq: u.seq, prevType: u.target.type, hadOsm: u.target.type === 'road' && !!u.target.osmProvenance });
+        }
+      }
+
+      for (const d of activeDeletes) {
+        const rec = storedReconcile?.get(d.id);
+        if (rec?.confirmed) {
+          this.advanceConfirmedObject(d.id, d.seq, null);
+        } else {
+          const target = rec ? rec.serverState : (d.prevConfirmed ?? d.existing);
+          rollBackDeletes.push({ id: d.id, target: cloneVal(target), existing: d.existing, seq: d.seq, recordOsmDeletion: d.recordOsmDeletion });
+        }
+      }
+
+      for (const c of activeChanges) {
+        const rec = changesReconcile.get(c.scenarioId)?.get(c.id);
+        if (rec?.confirmed) {
+          const val = c.write.op === 'revert'
+            ? undefined
+            : c.write.op === 'delete'
+              ? null
+              : this.overlays.get(c.scenarioId)?.get(c.id);
+          this.advanceConfirmedChange(c.scenarioId, c.id, c.seq, val);
+        } else {
+          const target = rec ? rec.serverState : c.prevConfirmed;
+          const prevType = c.write.object?.type ?? this.objects.get(c.id)?.type;
+          rollBackChanges.push({ scenarioId: c.scenarioId, id: c.id, target: cloneVal(target), seq: c.seq, prevType });
+        }
+      }
+
+      // All active failures were reconciled as already committed on the server!
+      if (rollBackUpserts.length === 0 && rollBackDeletes.length === 0 && rollBackChanges.length === 0) {
+        return true;
+      }
+
+      // Attempt compensating server rollback if earlier sub-steps in a mixed multi-object batch committed
+      let partialUncompensated = false;
+      const compUpserts = committedUpserts.filter(u => this.isLatestSeq(u.id, u.seq));
+      const compChanges = committedChanges.filter(c => this.isLatestSeq(changeKey(c.scenarioId, c.id), c.seq));
+      if (compUpserts.length > 0 || compChanges.length > 0) {
+        let compensated = true;
+        try {
+          if (compChanges.length > 0) {
+            const grouped = new Map<string, ChangeWrite[]>();
+            for (const c of compChanges) {
+              const ops = grouped.get(c.scenarioId) ?? [];
+              if (c.prevConfirmed === undefined) ops.push({ objectId: c.id, op: 'revert' });
+              else if (c.prevConfirmed === null) ops.push({ objectId: c.id, op: 'delete' });
+              else ops.push({ objectId: c.id, op: 'modify', object: this.mapToSchema(c.prevConfirmed) });
+              grouped.set(c.scenarioId, ops);
+            }
+            for (const [sid, ops] of grouped.entries()) await this.syncChanges(sid, ops);
+          }
+          if (compUpserts.length > 0) {
+            const toDelete = compUpserts.filter(u => u.prevConfirmed === null).map(u => u.id);
+            const toRestore = compUpserts.filter(u => u.prevConfirmed !== null).map(u => u.prevConfirmed!);
+            if (toDelete.length > 0) await this.syncDeleteMultiple(toDelete, true);
+            if (toRestore.length > 0) await this.syncPostMultiple(toRestore);
+          }
+        } catch {
+          compensated = false;
+        }
+        if (compensated) {
+          for (const u of compUpserts) {
+            rollBackUpserts.push({ id: u.id, target: cloneVal(u.prevConfirmed), seq: u.seq, prevType: u.target.type, hadOsm: u.target.type === 'road' && !!u.target.osmProvenance });
+          }
+          for (const c of compChanges) {
+            const prevType = c.write.object?.type ?? this.objects.get(c.id)?.type;
+            rollBackChanges.push({ scenarioId: c.scenarioId, id: c.id, target: cloneVal(c.prevConfirmed), seq: c.seq, prevType });
+          }
+        } else {
+          partialUncompensated = true;
+        }
+      }
+
+      // Execute local rollback strictly against captured target state & scenarioId
+      const reverted: { id: string; confirmed: CityObject | null }[] = [];
+      const revertedChanges: { id: string; confirmed: CityObject | null | undefined; resolvedView: CityObject | undefined }[] = [];
+      const notifyTypes = new Set<string>();
+      let lift = false;
+
+      for (const u of rollBackUpserts) {
+        if (!this.isLatestSeq(u.id, u.seq)) continue;
+        this.confirmedSeqs.set(u.id, u.seq);
+        this.confirmedObjects.set(u.id, cloneVal(u.target));
+        if (u.target === null) {
+          this.objects.delete(u.id);
+        } else {
+          this.objects.set(u.id, cloneVal(u.target));
+        }
+        notifyTypes.add(u.prevType);
+        if (u.hadOsm || (u.target?.type === 'road' && !!u.target.osmProvenance)) lift = true;
+        reverted.push({ id: u.id, confirmed: cloneVal(u.target) });
+      }
+
+      const restoredOsmDeleteIds: string[] = [];
+      for (const d of rollBackDeletes) {
+        if (!this.isLatestSeq(d.id, d.seq)) continue;
+        const restored = d.target ?? d.existing;
+        this.confirmedSeqs.set(d.id, d.seq);
+        this.confirmedObjects.set(d.id, cloneVal(restored));
+        if (restored === null) {
+          this.objects.delete(d.id);
+        } else {
+          this.objects.set(d.id, cloneVal(restored));
+          if (d.recordOsmDeletion && restored.scenarioId === BASE_SCENARIO_ID) restoredOsmDeleteIds.push(d.id);
+        }
+        notifyTypes.add(d.existing.type);
+        if (d.existing.type === 'road' && d.existing.osmProvenance) lift = true;
+        reverted.push({ id: d.id, confirmed: cloneVal(restored) });
+      }
+      if (restoredOsmDeleteIds.length > 0) this.noteOsmDeletions(restoredOsmDeleteIds, false);
+
+      for (const c of rollBackChanges) {
+        const k = changeKey(c.scenarioId, c.id);
+        if (!this.isLatestSeq(k, c.seq)) continue;
+        this.confirmedSeqs.set(k, c.seq);
+        this.confirmedChanges.set(k, cloneVal(c.target));
+        const overlay = this.overlayFor(c.scenarioId);
+        if (c.target === undefined) overlay.delete(c.id);
+        else overlay.set(c.id, cloneVal(c.target));
+        if (c.prevType) notifyTypes.add(c.prevType);
+        const resolvedView = c.target === undefined ? this.objects.get(c.id) : c.target ?? undefined;
+        revertedChanges.push({ id: c.id, confirmed: cloneVal(c.target), resolvedView: cloneVal(resolvedView) });
+      }
+
+      if (lift) this.liftBridges();
+
+      // Only notify UI/simulation listeners if the rollback affects the currently active scenario
+      const activeScenario = this.getActiveScenarioId();
+      const affectsActive =
+        plan.scenarioId === BASE_SCENARIO_ID ||
+        plan.scenarioId === activeScenario ||
+        rollBackChanges.some(c => c.scenarioId === activeScenario || c.scenarioId === BASE_SCENARIO_ID) ||
+        rollBackUpserts.some(u => (u.target ? ownerOf(u.target) : plan.scenarioId) === activeScenario) ||
+        rollBackDeletes.some(d => ownerOf(d.existing) === activeScenario);
+      if (affectsActive && notifyTypes.size > 0) {
+        this.notify(notifyTypes);
+      }
+
+      if (reverted.length > 0 || revertedChanges.length > 0) {
+        this.emitSaveRollback({
+          scenarioId: plan.scenarioId,
+          isHistoryReplay: plan.isHistoryReplay,
+          reverted,
+          revertedChanges,
+        });
+      }
+
+      console.warn('[ObjectManager] Save failed — rolled back / reconciled unpersisted changes:', err);
+      const prefix = partialUncompensated
+        ? 'Operation partially saved — unpersisted changes were reverted:'
+        : 'Unsaved change reverted —';
+      showErrorToast(err, { context: 'save', prefix });
+      return false;
+    };
+
+    if (plan.coalescable && plan.upserts.length === 1 && plan.deletes.length === 0 && plan.changes.length === 0) {
+      return this.queueSingleWrite(plan.upserts[0].id, true, run);
+    }
+    if (plan.coalescable && plan.changes.length === 1 && plan.upserts.length === 0 && plan.deletes.length === 0) {
+      return this.queueSingleWrite(changeKey(plan.changes[0].scenarioId, plan.changes[0].id), true, run);
+    }
+    return this.queueGroupWrite(allKeys, run);
   }
 
   public clear() {
     this.objects.clear();
     this.overlays.clear();
+    this.confirmedObjects.clear();
+    this.confirmedChanges.clear();
+    this.lastSaveResults.clear();
+    this.lastDeleteResults.clear();
     this.notify(new Set(['road', 'building', 'junction', 'flyover', 'utility', 'metro_line', 'metro_station', 'zone', 'gateway', 'metro_flyover']));
   }
 

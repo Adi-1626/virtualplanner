@@ -140,6 +140,7 @@ function withVertexAt(coords: readonly Pt3[], p: readonly number[]): { index: nu
  * restores the object and the roads together. Returns the committed object, or ok: false with a message (nothing changed).
  */
 export function commitGeometry(obj: CityObject, alignment: HorizontalAlignment, ctx: GeometryCommitContext): GeometryCommitResult {
+  return ctx.objects.batchSaves(() => {
   const regen = regenerateGeometry(obj, alignment);
   if (!regen.ok || !regen.object) return { ...regen, diff: null, uncertainCrossings: 0 };
   const { objects, editing, scenarioId } = ctx;
@@ -240,4 +241,5 @@ export function commitGeometry(obj: CityObject, alignment: HorizontalAlignment, 
   const diff: HistoryDiff = { type: 'batch', description: `Reshape ${obj.name || obj.type}`, diffs };
   ctx.history?.pushDiff(diff);
   return { ok: true, object: after, diff, uncertainCrossings: uncertain };
+  });
 }

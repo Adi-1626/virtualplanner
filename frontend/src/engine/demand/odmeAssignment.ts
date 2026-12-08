@@ -10,6 +10,7 @@ import type { MicroDemandTrip } from '../simulation/TrafficMicroSim';
 import { assignTraffic, type AssignmentOptions } from '../simulation/staticAssignment';
 import { contentKey, type DemandPlan } from '../simulation/StudyDemand';
 import type { CountConstraint, LinkCountConstraint } from '../data/odmeConstraints';
+import { sectionDirections, wayBearing } from '../calibration/projectCheck';
 import { estimateOd, matrixChangeStats, modelledAt, gehOf, type OdmeCount, type OdmeEstimate, type OdmeLoad, type OdmeOptions, type OdCellInfo, type ChangeStat, type OdmeFit } from './odme';
 
 export interface AreaOdProblem {
@@ -86,14 +87,51 @@ export function areaOdProblem(area: StudyArea, roads: ReadonlyMap<string, Drivab
 }
 
 /** Link constraints → estimator counts (link ids → indices; 'both' = two groups). Turn constraints are not mapped yet and are returned as skipped. */
-export function constraintsToCounts(constraints: readonly CountConstraint[], linkIndex: ReadonlyMap<string, number>) {
+export interface ConstraintsToCountsOptions {
+  /**
+   * M-16 opt-in fix (default false): group linkIds by physical road bearing using
+   * `wayBearing` + `sectionDirections` instead of `_fwd`/`_bwd` string suffixes so
+   * divided dual-carriageways whose opposite ways both end in `_fwd` remain two groups.
+   */
+  groupByBearing?: boolean;
+  roads?: ReadonlyMap<string, DrivableObject>;
+}
+
+const roadIdOfLink = (linkId: string) =>
+  linkId.replace(/_seg_\d+(?:\.\d+)?_(fwd|bwd)$/, '').replace(/_(fwd|bwd)$/, '');
+
+export function constraintsToCounts(
+  constraints: readonly CountConstraint[],
+  linkIndex: ReadonlyMap<string, number>,
+  opts: ConstraintsToCountsOptions = {},
+) {
   const counts: OdmeCount[] = [], skipped: { id: string; reason: string }[] = [];
   for (const c of constraints) {
     if (c.type !== 'link') { skipped.push({ id: c.id, reason: 'turning counts are not yet matched to assignment movements' }); continue; }
     const lc = c as LinkCountConstraint;
-    const fwd = lc.linkIds.filter(id => id.endsWith('_fwd')).map(id => linkIndex.get(id)).filter((x): x is number => x !== undefined);
-    const bwd = lc.linkIds.filter(id => id.endsWith('_bwd')).map(id => linkIndex.get(id)).filter((x): x is number => x !== undefined);
-    const groups = [fwd, bwd].filter(g => g.length);
+    let groups: number[][];
+    if (opts.groupByBearing && opts.roads) {
+      const items = lc.linkIds
+        .map(id => {
+          const idx = linkIndex.get(id);
+          if (idx === undefined) return null;
+          const road = opts.roads!.get(roadIdOfLink(id));
+          if (!road?.coordinates || road.coordinates.length < 2) return null;
+          const bearing = wayBearing(road.coordinates, id.endsWith('_bwd'));
+          return Number.isFinite(bearing) ? { idx, bearing } : null;
+        })
+        .filter((x): x is { idx: number; bearing: number } => x !== null);
+      if (items.length) {
+        const dirs = sectionDirections(items.map(x => x.bearing));
+        groups = [dirs.along.map(k => items[k].idx), dirs.against.map(k => items[k].idx)].filter(g => g.length);
+      } else {
+        groups = [];
+      }
+    } else {
+      const fwd = lc.linkIds.filter(id => id.endsWith('_fwd')).map(id => linkIndex.get(id)).filter((x): x is number => x !== undefined);
+      const bwd = lc.linkIds.filter(id => id.endsWith('_bwd')).map(id => linkIndex.get(id)).filter((x): x is number => x !== undefined);
+      groups = [fwd, bwd].filter(g => g.length);
+    }
     if (!groups.length) { skipped.push({ id: c.id, reason: 'road not in this study area' }); continue; }
     counts.push({ id: c.id, groups, observed: c.observed, weight: c.weight, datasetId: c.datasetId });
   }
@@ -159,10 +197,13 @@ export function odmeDemandVersion(priorPlan: DemandPlan, problem: AreaOdProblem,
 export function estimateAreaDemand(args: {
   area: StudyArea; roads: ReadonlyMap<string, DrivableObject>; plan: DemandPlan; trips: readonly MicroDemandTrip[];
   constraints: readonly CountConstraint[]; heldOutDatasetIds: string[]; hour: number; hourFactor: number;
-  assignment?: AssignmentOptions; options?: OdmeOptions;
+  assignment?: AssignmentOptions; options?: OdmeOptions; groupByBearing?: boolean;
 }) {
   const problem = areaOdProblem(args.area, args.roads, args.trips, args.assignment);
-  const { counts, skipped } = constraintsToCounts(args.constraints, problem.linkIndex);
+  const { counts, skipped } = constraintsToCounts(args.constraints, problem.linkIndex, {
+    groupByBearing: args.groupByBearing,
+    roads: args.roads,
+  });
   const est = estimateOd(problem, counts, { ...args.options, heldOutDatasetIds: args.heldOutDatasetIds });
   const plan = odmeDemandVersion(args.plan, problem, est, { hour: args.hour, hourFactor: args.hourFactor, constraintIds: counts.map(c => c.id), heldOutDatasetIds: args.heldOutDatasetIds, datasetIds: [...new Set(counts.map(c => c.datasetId))] });
   return { problem, counts, skipped, estimate: est, plan };

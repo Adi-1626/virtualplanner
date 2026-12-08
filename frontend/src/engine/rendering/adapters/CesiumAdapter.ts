@@ -15,11 +15,44 @@ import {
 } from 'cesium';
 import type { MeshData } from '../types';
 
+/**
+ * Ensures every (nx, ny, nz) triple in a normal buffer is finite and unit-length,
+ * preventing Cesium's octEncode vertex compression from throwing
+ * `DeveloperError: vector must be normalized.` on zero-length or degenerate normals.
+ */
+export function sanitizeUnitNormals(normals: ArrayLike<number>): Float32Array {
+  const out = new Float32Array(normals.length);
+  for (let i = 0; i + 2 < normals.length; i += 3) {
+    const nx = normals[i];
+    const ny = normals[i + 1];
+    const nz = normals[i + 2];
+    const len = Math.hypot(nx, ny, nz);
+    if (Number.isFinite(len) && len > 1e-6) {
+      out[i] = nx / len;
+      out[i + 1] = ny / len;
+      out[i + 2] = nz / len;
+    } else {
+      out[i] = 0;
+      out[i + 1] = 0;
+      out[i + 2] = 1;
+    }
+  }
+  return out;
+}
+
 export class CesiumAdapter {
   /**
    * Translates flat positions and indices buffers into a Cesium.Geometry
    */
   public static buildGeometry(mesh: MeshData): Geometry {
+    if (mesh.positions.length < 9 || mesh.indices.length < 3 || mesh.positions.length % 3 !== 0) {
+      throw new Error('Invalid mesh buffer lengths for Cesium geometry');
+    }
+    for (let i = 0; i < mesh.positions.length; i++) {
+      if (!Number.isFinite(mesh.positions[i])) {
+        throw new Error('Non-finite vertex coordinate in mesh');
+      }
+    }
     const doublePositions = new Float64Array(mesh.positions);
     const uintIndices = new Uint32Array(mesh.indices);
 
@@ -30,12 +63,12 @@ export class CesiumAdapter {
         values: doublePositions
       })
     };
-    // Explicit (hard-edge) normals from the generator / creaseNormals: used as given, not re-smoothed
+    // Explicit (hard-edge) normals from the generator / creaseNormals: sanitized so octEncode never fails
     if (mesh.normals && mesh.normals.length === mesh.positions.length) {
       attributes.normal = new GeometryAttribute({
         componentDatatype: ComponentDatatype.FLOAT,
         componentsPerAttribute: 3,
-        values: mesh.normals
+        values: sanitizeUnitNormals(mesh.normals)
       });
     }
 
@@ -78,7 +111,12 @@ export class CesiumAdapter {
 
     if (attributes.normal) return geometry;
     try {
-      return GeometryPipeline.computeNormal(geometry);
+      const computed = GeometryPipeline.computeNormal(geometry);
+      const nAttr = (computed.attributes as { normal?: { values?: ArrayLike<number> } }).normal;
+      if (nAttr?.values) {
+        nAttr.values = sanitizeUnitNormals(nAttr.values);
+      }
+      return computed;
     } catch (e) {
       return geometry;
     }

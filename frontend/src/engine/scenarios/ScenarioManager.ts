@@ -35,6 +35,7 @@ export class ScenarioManager {
   private scenarios: Map<string, Scenario> = new Map([[BASE_SCENARIO_ID, { ...BASE_SCENARIO }]]);
   private activeScenarioId: string = BASE_SCENARIO_ID;
   private onChangeListeners: ((scenarios: Scenario[], activeId: string) => void)[] = [];
+  private deletingIds: Set<string> = new Set();
 
   public onChange(callback: (scenarios: Scenario[], activeId: string) => void) {
     this.onChangeListeners.push(callback);
@@ -140,14 +141,20 @@ export class ScenarioManager {
     return { scenario, changes: res?.changes ?? [] };
   }
 
-  /** Deletes a proposal on the backend (which also deletes its objects). */
+  /** Deletes a proposal on the backend (which also deletes its objects). Prevents duplicate concurrent deletes. */
   public async deleteScenario(id: string): Promise<void> {
     if (id === BASE_SCENARIO_ID) throw new Error('The base city cannot be deleted.');
     if (!this.scenarios.has(id)) return;
-    await apiDelete(`/api/scenarios/${encodeURIComponent(id)}`);
-    this.scenarios.delete(id);
-    if (this.activeScenarioId === id) this.activeScenarioId = BASE_SCENARIO_ID;
-    this.notify();
+    if (this.deletingIds.has(id)) throw new Error('Scenario deletion is already in progress.');
+    this.deletingIds.add(id);
+    try {
+      await apiDelete(`/api/scenarios/${encodeURIComponent(id)}`);
+      this.scenarios.delete(id);
+      if (this.activeScenarioId === id) this.activeScenarioId = BASE_SCENARIO_ID;
+      this.notify();
+    } finally {
+      this.deletingIds.delete(id);
+    }
   }
 
   private validate(s: Scenario) {

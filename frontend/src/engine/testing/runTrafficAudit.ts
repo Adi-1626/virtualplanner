@@ -3,9 +3,9 @@ import { TrafficNetworkBuilder } from '../simulation/TrafficNetworkBuilder';
 import type { RoadObject } from '../objects/types';
 
 function runAudit() {
-  const jsonPath = 'C:/Users/sumed/.gemini/antigravity/brain/bfcff758-317c-4fbc-991e-68eb415a07b3/scratch/db_roads.json';
+  const jsonPath = process.argv[2] || process.env.URBANOS_VAL_DB || 'db_roads.json';
   if (!fs.existsSync(jsonPath)) {
-    console.error("Error: db_roads.json does not exist. Run dump_db_roads.py first.");
+    console.error(`Error: ${jsonPath} does not exist. Pass a path or set URBANOS_VAL_DB.`);
     return;
   }
 

@@ -1,0 +1,523 @@
+{
+  "manifest_version": 1,
+  "release": "2026.12.0",
+  "created": "2026-12-06T13:39:17+05:30",
+  "created_by": "urbanos_data.py 1.0.0",
+  "code_commit": "7e6d8b1fddcd98afa3a2f4d853b5a9f35f8d0bfe+uncommitted",
+  "profile": "complete",
+  "notes": "Initial team baseline: full runtime bundle of the working app (RUNTIME_DATA_MANIFEST \u00a78, 61 files). Seed = SQLite backup of scratch-db/app-twincity.db (lineage 1, 20,736 objects).",
+  "source_root_layout": "UbranOS maintainer folder (see release-spec.json)",
+  "audit_mismatches_accepted": [],
+  "seed": {
+    "source": "scratch-db/app-twincity.db",
+    "summary": {
+      "tables": 44,
+      "city_objects": 20736,
+      "areas": 1324,
+      "scenarios": 1,
+      "scenario_object_changes": 0,
+      "scenario_runs": 0,
+      "subsurface_records": 53669,
+      "objects_by_type": {
+        "building": 2445,
+        "flyover": 1,
+        "gateway": 5,
+        "junction": 2,
+        "road": 18274,
+        "underground_alignment": 1,
+        "zone": 8
+      }
+    },
+    "integrity_check": "ok"
+  },
+  "totals": {
+    "archives": 5,
+    "download_bytes": 572705841,
+    "files": 61,
+    "installed_bytes": 1805940106
+  },
+  "assets": [
+    {
+      "name": "core-db-osm",
+      "description": "Application seed database + OSM road/signal/building/metro index + feasibility OSM layers (boot-critical)",
+      "profile": "complete",
+      "file": "urbanos-data-2026.12.0-core-db-osm.zip",
+      "bytes": 51811129,
+      "sha256": "f813ccf4849581fbd0ed9fd4c4608428641a233d859d749ecb34b4b1f6289f07",
+      "md5": "eccf285be66af2b2d89126ab82e9a04b",
+      "files": [
+        {
+          "path": "seed/app-seed.db",
+          "bytes": 136978432,
+          "sha256": "0b7386a469121e62687dfbba0fb5fa1d01ea69a70e2a53cb14e78629fd04cedd",
+          "dataset": "app_seed_db",
+          "tier": "R1_boot_core"
+        },
+        {
+          "path": "osm/osm_index.db",
+          "bytes": 174723072,
+          "sha256": "6cf1846f731b1440519be7c17ad89047c357eab893b1d8473f78037476c6a598",
+          "dataset": "osm_index",
+          "tier": "R1_boot_core"
+        },
+        {
+          "path": "osm/feasibility_layers.db",
+          "bytes": 7884800,
+          "sha256": "21924cea867eba0f89db2feabe1e092ce045a34bd1f66ec1e633b8f7f5be3f8e",
+          "dataset": "feasibility_layers",
+          "tier": "R3_feasibility_osm_layers"
+        }
+      ]
+    },
+    {
+      "name": "infra-index",
+      "description": "Municipal infrastructure + merged buildings index (infra_index v1) and Census 2011 wards",
+      "profile": "complete",
+      "file": "urbanos-data-2026.12.0-infra-index.zip",
+      "bytes": 191367949,
+      "sha256": "f6961f1f549c54b4c56c6599ab9d8a344a7012006138b185e38f86a5a85f5a2e",
+      "md5": "0cffa9a8f0d627eb72056781c9bdd826",
+      "files": [
+        {
+          "path": "derived/infra_index/v1/infra_index.sqlite",
+          "bytes": 817811456,
+          "sha256": "0862370bb12aa3cbf37b1b55a8ccf7cb1b1a18793016cc8c203fbe77da60bf8d",
+          "dataset": "infra_index",
+          "tier": "R2_explore_municipal_buildings"
+        },
+        {
+          "path": "derived/infra_index/v1/processing.json",
+          "bytes": 13593,
+          "sha256": "0a6f67ca90d1626c6951d49bda7f39c3cca748dfaddbf72fd83ca90dd85d50c9",
+          "dataset": "infra_index",
+          "tier": "R2_explore_municipal_buildings"
+        },
+        {
+          "path": "derived/census2011_pune_wards/2026-11-13/census2011_pune_wards.json",
+          "bytes": 33359,
+          "sha256": "901c8f615ab69aa6fa779420efd9e6005260a86fedf951480a7ff49601adbf1f",
+          "dataset": "census2011_pune_wards",
+          "tier": "R2_explore_municipal_buildings"
+        },
+        {
+          "path": "derived/census2011_pune_wards/2026-11-13/processing.json",
+          "bytes": 1477,
+          "sha256": "e14165e8509a8d0708a270f4690dbff7b84c3870bb36b35653fda980076adf42",
+          "dataset": "census2011_pune_wards",
+          "tier": "R2_explore_municipal_buildings"
+        }
+      ]
+    },
+    {
+      "name": "terrain-environment",
+      "description": "DEM v3 terrain, subsurface evidence (groundwater, SoilGrids, sewer FGB), environment rasters, air-quality and rainfall series",
+      "profile": "complete",
+      "file": "urbanos-data-2026.12.0-terrain-environment.zip",
+      "bytes": 176944657,
+      "sha256": "374b527ef98c3566a57b03a2f04b64dd003f8f0d183648268be212aa8fff7aec",
+      "md5": "069af619535d28779d8022e881e2cf11",
+      "files": [
+        {
+          "path": "derived/elevation_copdem30/v3/catchments_edge_outlets_epsg32643.tif",
+          "bytes": 39243,
+          "sha256": "ca18c085b84a1173f556cc64d0f8fe3212ecea9fcea1f74740ea0064537bb281",
+          "dataset": "elevation_copdem30",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "derived/elevation_copdem30/v3/catchment_outlets.json",
+          "bytes": 664,
+          "sha256": "52678e7c0d672b2cadb9e19a455a1a3f6577a5490d4f5d3de380e5a3f24acda5",
+          "dataset": "elevation_copdem30",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "derived/elevation_copdem30/v3/dem_copglo30_epsg32643_30m.tif",
+          "bytes": 5671721,
+          "sha256": "3a85e9fb386ca10554c1646d12f704443a05a1bb13c1539f508e03aebdbeac0a",
+          "dataset": "elevation_copdem30",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "derived/elevation_copdem30/v3/overlays.json",
+          "bytes": 1742,
+          "sha256": "470fd5a99b15fc46b7c2f5aaea05f443af1cb33f7de412114ee3c0fb4f710044",
+          "dataset": "elevation_copdem30",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "derived/elevation_copdem30/v3/overlay_hillshade_epsg4326.png",
+          "bytes": 887522,
+          "sha256": "0c3c1f9b21c22ba94d0ec001088a9631033a22a5a2c6a41b92a314a9b5b1b91c",
+          "dataset": "elevation_copdem30",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "derived/elevation_copdem30/v3/overlay_slope_epsg4326.png",
+          "bytes": 404651,
+          "sha256": "77712d544de2021d7f50d67bb18f622f33df3bbc1ab5b4769c0db497869dcb99",
+          "dataset": "elevation_copdem30",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "derived/elevation_copdem30/v3/processing.json",
+          "bytes": 9409,
+          "sha256": "9bc6e79a2baae2c89c000dd7f4d57f3966add7a36be7757ee77a29372c9f4a77",
+          "dataset": "elevation_copdem30",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "derived/elevation_copdem30/v3/streams_derived_epsg32643.geojson",
+          "bytes": 1319162,
+          "sha256": "0d0060c36f632bddd82f55012f12d14795ee96178ad5d0286e75a39c9ab2ff29",
+          "dataset": "elevation_copdem30",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "raw/copernicus_dem_glo30/2026-11-13/manifest.json",
+          "bytes": 2532,
+          "sha256": "a95271b7a14201c9c3c29c15d705cba5c89dba79d5b35a4b51be3386ca0155bc",
+          "dataset": "copernicus_dem_glo30_manifest",
+          "tier": "R4_terrain_dem_v3"
+        },
+        {
+          "path": "derived/nwdp_groundwater_pune/2026-11-13/gwl_observations_pune.csv",
+          "bytes": 309881,
+          "sha256": "56bad254ac0f3e9ec84e9734164dd589a000abe2709b5dd5866726d7a869c39b",
+          "dataset": "nwdp_groundwater_pune",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/nwdp_groundwater_pune/2026-11-13/gwl_stations_pune.geojson",
+          "bytes": 15109,
+          "sha256": "2e55ee87a6ba8a67b2aada28efa0b4412d4ae1f8c29171d92830d7d89a837c7f",
+          "dataset": "nwdp_groundwater_pune",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/nwdp_groundwater_pune/2026-11-13/processing.json",
+          "bytes": 2171,
+          "sha256": "13123bbc3264323a50eee70ed84a5afe4d07b46f04efb83df2f8498bed73fc04",
+          "dataset": "nwdp_groundwater_pune",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/processing.json",
+          "bytes": 11450,
+          "sha256": "45be7a646fa74418b6ccc4f15d254d99efd0b6e817de5b1f152f500fac3c4624",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_awc_proxy_0-30cm_epsg32643_250m.tif",
+          "bytes": 50106,
+          "sha256": "ea555a721ff3b8d4d4eadc8f62a18a68bed3ff9f340b3af9bc962d316bf08f8a",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_bdod_0-30cm_epsg32643_250m.tif",
+          "bytes": 28233,
+          "sha256": "e32b656fbaf5f7b3f98d26ebf2fd43d19b3710a61a39901e0af39b845ae6ed87",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_cfvo_0-30cm_epsg32643_250m.tif",
+          "bytes": 47592,
+          "sha256": "6fd7e5fdaa04c58769ef4982a46091bc4546aebf7316ce807c99e4b48df9bcd5",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_clay_0-30cm_epsg32643_250m.tif",
+          "bytes": 41647,
+          "sha256": "74af40dfcdd0eb9771fa571d1e01a157980a1f829685c9fc9ec8a1e53d843ecb",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_sand_0-30cm_epsg32643_250m.tif",
+          "bytes": 42090,
+          "sha256": "dc4b9eaf3b69dd79cdc6afa2c87a908ae395099a996399a5dbc4f0ad08319dee",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_silt_0-30cm_epsg32643_250m.tif",
+          "bytes": 42292,
+          "sha256": "bc39632ea807bb8bc3b3a2098a014ba1b80d243b06b407366397cac3295fdf7d",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_soc_0-30cm_epsg32643_250m.tif",
+          "bytes": 43577,
+          "sha256": "181210de12818cafc28fc28c4c1317e4bd2a92f1b8e6903c447e0b95cf0a2446",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_wv0033_0-30cm_epsg32643_250m.tif",
+          "bytes": 41788,
+          "sha256": "9dbd195d2c69cb7f7f476e621d9ebab5ba7a6019f4eb6d0153ff3346a667e459",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/soil_soilgrids250/v1/soil_wv1500_0-30cm_epsg32643_250m.tif",
+          "bytes": 37237,
+          "sha256": "d9fb8a62f9be63b49a5e50825a6c1c76b9bf4354eaefb171dcd008618222b80c",
+          "dataset": "soil_soilgrids250",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/pmc_sewage_pipelines_fgb/v1/pmc_sewage_pipelines.fgb",
+          "bytes": 14486216,
+          "sha256": "d04fbb078b176f3bde75d563a6f5523142791d4b2cb7956692d6460cdb18e890",
+          "dataset": "pmc_sewage_pipelines_fgb",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/pmc_sewage_pipelines_fgb/v1/processing.json",
+          "bytes": 1925,
+          "sha256": "8f4b49668e5faa2f580f89b818abbabc733a45a86fbb55f8579f707fd328d9c4",
+          "dataset": "pmc_sewage_pipelines_fgb",
+          "tier": "R5_subsurface_evidence"
+        },
+        {
+          "path": "derived/landcover_worldcover2021/v1/class_areas.json",
+          "bytes": 2877,
+          "sha256": "18d36de35e4fe5d7631870fecb14fb844a7d602e23ae5c33a11bc44efbbb9252",
+          "dataset": "landcover_worldcover2021",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/landcover_worldcover2021/v1/processing.json",
+          "bytes": 3837,
+          "sha256": "632f66e95e6af18331a11a8adc3c38b25652eb528a3127663b85174620b5236c",
+          "dataset": "landcover_worldcover2021",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/landcover_worldcover2021/v1/worldcover2021_epsg32643_10m.tif",
+          "bytes": 2338061,
+          "sha256": "215803a2430a5810c975a15dab7a04081d5e6ad9e1b956b879f610eab9c87e57",
+          "dataset": "landcover_worldcover2021",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/landcover_worldcover2021/v1/worldcover2021_epsg4326.tif",
+          "bytes": 2730679,
+          "sha256": "504917ea8f98ffe0c811eca96bb6bd0f7d6e98fdf3ce86329d179a45e8ed3e84",
+          "dataset": "landcover_worldcover2021",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/sentinel2_indices/v1/builtup_change_2019-11-26_to_2025-11-14.tif",
+          "bytes": 1540778,
+          "sha256": "c557671547c991b50c501c540395988e41d2ab1142d12a867625c3ba82af07f0",
+          "dataset": "sentinel2_indices",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/sentinel2_indices/v1/mndwi_baseline_43QCA_20191126.tif",
+          "bytes": 37842894,
+          "sha256": "463223b7529922311198c64d7031bf04d180473087a71cdf7b9e8a64bba85bfb",
+          "dataset": "sentinel2_indices",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/sentinel2_indices/v1/mndwi_recent_43QCA_20251114.tif",
+          "bytes": 39347329,
+          "sha256": "75e4cce9fc95d1a3b44c7fa75823a13a1e598fbd03aa083312b7c6b7b5b97df3",
+          "dataset": "sentinel2_indices",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/sentinel2_indices/v1/ndvi_baseline_43QCA_20191126.tif",
+          "bytes": 38979204,
+          "sha256": "43826a5251fa0b69b86f9d8715362fd8eaa6c6e231f097ddf70b4c4786a90c2e",
+          "dataset": "sentinel2_indices",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/sentinel2_indices/v1/ndvi_recent_43QCA_20251114.tif",
+          "bytes": 39887199,
+          "sha256": "ed7a49c4488e7f5e12f06f3c5a4388f829dfa5f42ed578337856b7c889370c69",
+          "dataset": "sentinel2_indices",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/sentinel2_indices/v1/processing.json",
+          "bytes": 8007,
+          "sha256": "0d7c184510a35ee73c44767d40b0af170d9f26c751eb352c5dfabe6d9a3d8880",
+          "dataset": "sentinel2_indices",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/surface_water_jrc_gsw/v1/gsw_v1_5_occurrence_epsg4326.tif",
+          "bytes": 62996,
+          "sha256": "46b4272b30559f72c0fd5e3edc8d1d8be090f3d089e1409ee5e464bd62c54197",
+          "dataset": "surface_water_jrc_gsw",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/surface_water_jrc_gsw/v1/processing.json",
+          "bytes": 5853,
+          "sha256": "e39c94e5e23149d0855a648ce76bb993e64a900177df11357a29e5233084f1ef",
+          "dataset": "surface_water_jrc_gsw",
+          "tier": "R6_environment_rasters"
+        },
+        {
+          "path": "derived/cpcb_caaqms_pune/2026-11-13/aq_15min_pune.csv",
+          "bytes": 16531402,
+          "sha256": "95a0e8e94077dd41a2f0e6f78282478f5e981a9a0962b9d78133e764e230f5eb",
+          "dataset": "cpcb_caaqms_pune",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/cpcb_caaqms_pune/2026-11-13/processing.json",
+          "bytes": 5353,
+          "sha256": "b2aff9da98c1707d8fa464fd8d8ace1cfe9a08bce37119c9a994da722eb98b67",
+          "dataset": "cpcb_caaqms_pune",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/cpcb_caaqms_pune/2026-11-13/stations_pune.geojson",
+          "bytes": 4340,
+          "sha256": "d5b358e5d27509af572d4de9fb595bce84393c6a8d80cf309ddaf5a6c1d05e31",
+          "dataset": "cpcb_caaqms_pune",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/imd_rainfall_025_pune/2026-11-13/processing.json",
+          "bytes": 7112,
+          "sha256": "7ff83f5ae7cb5d5e7d3c04e167e8741ec4cb5b0b1bef59d4d0757537c83cffde",
+          "dataset": "imd_rainfall_025_pune",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/imd_rainfall_025_pune/2026-11-13/pune_cells.geojson",
+          "bytes": 1003,
+          "sha256": "6d890a2f6abfd4791e3549d9beff96604ba6fa910b78d3b3384a4ef89c4cb807",
+          "dataset": "imd_rainfall_025_pune",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/imd_rainfall_025_pune/2026-11-13/pune_cells_annual_totals.csv",
+          "bytes": 2815,
+          "sha256": "a316c5cf0cb11d3d1345ad1603d5bf98d5292a55541c90fb27b933c52c88e54f",
+          "dataset": "imd_rainfall_025_pune",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/imd_rainfall_025_pune/2026-11-13/pune_cells_daily.csv",
+          "bytes": 1039494,
+          "sha256": "7b975191733403699bc63e9d7ee84730ce837fefe903ae8b07c3bf14dc7edd5e",
+          "dataset": "imd_rainfall_025_pune",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/rainfall_chirps_boxavg/v1/chirps_daily_mm_boxavg.csv",
+          "bytes": 280389,
+          "sha256": "729a8b96722f2bcf16bccd1b3b8403550850640b53bbda839944a5af43baa45a",
+          "dataset": "rainfall_chirps_boxavg",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/rainfall_chirps_boxavg/v1/chirps_summary.json",
+          "bytes": 2194,
+          "sha256": "bed3e8d5fc39da420432d8850fec63e038f9df1e216068f1c64bc175e455c872",
+          "dataset": "rainfall_chirps_boxavg",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/rainfall_chirps_boxavg/v1/processing.json",
+          "bytes": 1679,
+          "sha256": "3fc6bf4b55891f7b7f0d8b3e3631ef846bccd061ac067d7da77c84669fe2e029",
+          "dataset": "rainfall_chirps_boxavg",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/imd_district_rainfall_pune/2026-11-13/imd_district_daily_rainfall_pune.csv",
+          "bytes": 2567,
+          "sha256": "854ff23e4cc86af2256356cc42f1659d6a7e6d5dc4ae90d7069443288d15e1e9",
+          "dataset": "imd_district_rainfall_pune",
+          "tier": "R8_air_rain_series"
+        },
+        {
+          "path": "derived/imd_district_rainfall_pune/2026-11-13/processing.json",
+          "bytes": 942,
+          "sha256": "4b2c84073b4f0a96959e64671d3bf2cd8718cd24026b8f839a6fb429b6a1b3c8",
+          "dataset": "imd_district_rainfall_pune",
+          "tier": "R8_air_rain_series"
+        }
+      ]
+    },
+    {
+      "name": "trees-index",
+      "description": "PMC tree census 2019 spatial index (4,009,623 trees)",
+      "profile": "complete",
+      "file": "urbanos-data-2026.12.0-trees-index.zip",
+      "bytes": 146899779,
+      "sha256": "cdcac8d3e6662b6b0d1f498ed26db13ba35460510e2add6947e3085780b001ae",
+      "md5": "b09e49d615a1f6b458a959832f7293a0",
+      "files": [
+        {
+          "path": "derived/pmc_tree_census_2019_index/v1/processing.json",
+          "bytes": 1301,
+          "sha256": "15c313cc3cf04f33955a1776ed7e700a791adf4389186fe3f456358e6e480cd3",
+          "dataset": "pmc_tree_census_2019_index",
+          "tier": "R7_tree_census_index"
+        },
+        {
+          "path": "derived/pmc_tree_census_2019_index/v1/trees_index.sqlite",
+          "bytes": 457379840,
+          "sha256": "d23a0fdd0cc5a81c942c4d0cf42570d062ced8a70aad2d1940d88e95b505f47e",
+          "dataset": "pmc_tree_census_2019_index",
+          "tier": "R7_tree_census_index"
+        }
+      ]
+    },
+    {
+      "name": "synthetic-demand",
+      "description": "Synthetic travel demand v1-v3 (labelled synthetic) and trip ends",
+      "profile": "complete",
+      "file": "urbanos-data-2026.12.0-synthetic-demand.zip",
+      "bytes": 5682327,
+      "sha256": "e058afd041d7d6942f53a0077231d0e9df2f4429bcc1e7451a1b60abd533bb81",
+      "md5": "9a0554d875afb3bba04b1463710c31e7",
+      "files": [
+        {
+          "path": "synthetic/demand-v1/out/pune_synthetic_demand_v1.json",
+          "bytes": 1085214,
+          "sha256": "8e0f87ea0cc89a579c7abda74b20bacec86511e105fa1b5940de0bcf2f6cba39",
+          "dataset": "synthetic_demand_v1",
+          "tier": "R9_synthetic_demand"
+        },
+        {
+          "path": "synthetic/demand-v1/out/pune_synthetic_demand_v2.json",
+          "bytes": 1161009,
+          "sha256": "cb3cca4a3c2121ae3fa71f3dc76199b2f61ca9701318ca72f6d9d7310e99ac6f",
+          "dataset": "synthetic_demand_v1",
+          "tier": "R9_synthetic_demand"
+        },
+        {
+          "path": "synthetic/demand-v1/out/pune_synthetic_demand_v3.json",
+          "bytes": 1160992,
+          "sha256": "1091797adf29e870702b184710855aac1c2b09c994b4e1c1b31a77d08d090d7f",
+          "dataset": "synthetic_demand_v1",
+          "tier": "R9_synthetic_demand"
+        },
+        {
+          "path": "synthetic/demand-v1/out/trip_ends.csv.gz",
+          "bytes": 3538597,
+          "sha256": "e89b19474fa08cdb337df65d9fc70e89aedddfed9ea278f5c480ffcd585720bd",
+          "dataset": "synthetic_demand_v1",
+          "tier": "R9_synthetic_demand"
+        }
+      ]
+    }
+  ]
+}

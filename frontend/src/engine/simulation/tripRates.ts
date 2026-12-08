@@ -50,3 +50,109 @@ export function vehicleTripsByClass(motorisedTrips: number): [VehicleKind, numbe
   return Object.entries(PUNE_TRIP_RATES.motorisedSplit).map(([k, share]) =>
     [k as VehicleKind, motorisedTrips * (share ?? 0) / (PUNE_TRIP_RATES.occupancy[k as VehicleKind] ?? 1)]);
 }
+
+/** Evidence label for cross-model demand parameters (M-20). */
+export type ParameterEvidenceLabel = 'published' | 'derived' | 'assumed';
+
+export interface SourcedParameterSet<T> {
+  readonly id: string;
+  readonly label: ParameterEvidenceLabel;
+  readonly source: string;
+  readonly values: T;
+  readonly note?: string;
+}
+
+export type OccupancySetId = 'cmp2008' | 'dpr2021Screenline' | 'pmcDp2008WholeDay';
+
+/**
+ * Single sourced registry of Pune vehicle occupancies (persons/vehicle) across the
+ * project-estimate model (cmp2008 default) and the city-wide synthetic model (dpr2021Screenline,
+ * stored in landuse-v1/trip_rates.json as `vehicle_occupancy.recommended_for_model`).
+ */
+export const SOURCED_OCCUPANCY_SETS: Readonly<Record<OccupancySetId, SourcedParameterSet<Partial<Record<VehicleKind, number>>>>> = {
+  cmp2008: {
+    id: 'cmp2008',
+    label: 'published',
+    source: 'Pune CMP 2008 / StudyDemand default (PUNE_TRIP_RATES.occupancy)',
+    values: PUNE_TRIP_RATES.occupancy,
+  },
+  dpr2021Screenline: {
+    id: 'dpr2021Screenline',
+    label: 'published',
+    source: 'Pune Metro Phase-2 Part-1 DPR 2024 Table 3-24 (UMTC 2021 screen-line surveys; landuse-v1/trip_rates.json recommended_for_model)',
+    values: { two_wheeler: 1.51, auto: 2.97, car: 2.47, bus: 26.0 },
+  },
+  pmcDp2008WholeDay: {
+    id: 'pmcDp2008WholeDay',
+    label: 'published',
+    source: 'PMC Development Plan Traffic & Transportation Report 2011 Table 5.8 (whole-day 2008 survey)',
+    values: { two_wheeler: 1.56, auto: 2.32, car: 2.91, bus: 35.19 },
+  },
+};
+
+export type PeakShareId = 'cmp2018MotorisedPeak' | 'diurnalProfile09' | 'cmp2024Phf';
+
+/**
+ * Sourced peak-hour shares of daily traffic documented in M-20:
+ * - cmp2018MotorisedPeak (0.078): StudyDemand default (`PUNE_TRIP_RATES.peakHourShare`)
+ * - diurnalProfile09 (0.07463): `pune_hourly_profile_v1.json` weekday 09:00 share
+ * - cmp2024Phf (0.096): CMP-2024 Table 3-13 AM peak-hour factor (09:30-10:30)
+ */
+export const SOURCED_PEAK_SHARES: Readonly<Record<PeakShareId, SourcedParameterSet<number>>> = {
+  cmp2018MotorisedPeak: {
+    id: 'cmp2018MotorisedPeak',
+    label: 'published',
+    source: 'Pune CMP 2018 Table 6 / p. E-5 (PUNE_TRIP_RATES.peakHourShare)',
+    values: PUNE_TRIP_RATES.peakHourShare,
+  },
+  diurnalProfile09: {
+    id: 'diurnalProfile09',
+    label: 'derived',
+    source: 'backend/data/diurnal/pune_hourly_profile_v1.json weekday hour 09:00 (Gunjan Chowk 2017)',
+    values: 0.07463,
+  },
+  cmp2024Phf: {
+    id: 'cmp2024Phf',
+    label: 'published',
+    source: 'CMP-2024 PMR Table 3-13 (09:30-10:30 morning peak-hour factor)',
+    values: 0.096,
+  },
+};
+
+export type TripRateSetId = 'cmp2018ProjectEstimate' | 'cmp2024Synthetic';
+
+/** Sourced per-capita daily trip rates across project-estimate (CMP 2018) and synthetic (CMP 2024). */
+export const TRIP_RATE_SETS: Readonly<Record<TripRateSetId, SourcedParameterSet<{ allModesPerResident: number; motorisedPerResident: number }>>> = {
+  cmp2018ProjectEstimate: {
+    id: 'cmp2018ProjectEstimate',
+    label: 'published',
+    source: 'Pune CMP 2018 PCMC baseline (PUNE_TRIP_RATES)',
+    values: {
+      allModesPerResident: PUNE_TRIP_RATES.allTripsPerResident,
+      motorisedPerResident: PUNE_TRIP_RATES.motorisedTripsPerResident,
+    },
+  },
+  cmp2024Synthetic: {
+    id: 'cmp2024Synthetic',
+    label: 'published',
+    source: 'CMP-2024 PMR Table 2-36 / Table 2-29 (landuse-v1/trip_rates.json study_area / PCMC / PMC)',
+    values: {
+      allModesPerResident: 1.32,
+      motorisedPerResident: 0.9,
+    },
+    note: 'PCMC matches 1.17 all-modes / 0.87 motorised; PMC is 1.30 / 0.95; study_area is 1.32 / 0.90.',
+  },
+};
+
+/** Compute vehicles per motorised person trip for any occupancy set in `SOURCED_OCCUPANCY_SETS`. */
+export function vehiclesPerMotorisedTripFor(
+  occupancySet: OccupancySetId = 'cmp2008',
+  motorisedSplit: Partial<Record<VehicleKind, number>> = PUNE_TRIP_RATES.motorisedSplit,
+): number {
+  const occ = SOURCED_OCCUPANCY_SETS[occupancySet].values;
+  let v = 0;
+  for (const [k, share] of Object.entries(motorisedSplit)) {
+    v += (share ?? 0) / (occ[k as VehicleKind] ?? 1);
+  }
+  return v;
+}

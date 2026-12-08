@@ -23,7 +23,10 @@ from pathlib import Path
 from typing import Any, Iterable
 
 IST = _dt.timezone(_dt.timedelta(hours=5, minutes=30), "IST")
-USER_AGENT = "UrbanOS-data-research/0.1 (Pune planning research; contact adityagawali16@gmail.com)"
+USER_AGENT = os.environ.get(
+    "URBANOS_HTTP_USER_AGENT",
+    "UrbanOS-data-research/0.1 (+https://github.com/Adi-1626/virtualplanner)",
+)
 MIN_REQUEST_INTERVAL_S = 1.2  # brief: >= 1 s between requests
 
 # Pune study area (brief): lon 73.70-74.05, lat 18.40-18.70, WGS84
@@ -152,12 +155,12 @@ def write_manifest(directory: Path, source: dict, entries: Iterable[dict]) -> Pa
     mpath = directory / "manifest.json"
     existing: dict[str, Any] = {}
     if mpath.exists():
-        existing = json.loads(mpath.read_text())
+        existing = json.loads(mpath.read_text(encoding="utf-8"))
     files = {f["file"]: f for f in existing.get("files", [])}
     for e in entries:
         files[e["file"]] = e
     doc = {"source": source, "files": sorted(files.values(), key=lambda f: f["file"])}
-    mpath.write_text(json.dumps(doc, indent=2, ensure_ascii=False))
+    mpath.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
     return mpath
 
 
@@ -175,5 +178,5 @@ def write_processing(directory: Path, *, pipeline: str, inputs: list[dict], para
         "notes": notes,
     }
     p = directory / "processing.json"
-    p.write_text(json.dumps(doc, indent=2, ensure_ascii=False))
+    p.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
     return p

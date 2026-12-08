@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import type { RoadObject } from '../objects/types';
@@ -61,6 +61,9 @@ describe('carriageway scope properties on real roads', () => {
     expect(sample.length).toBeGreaterThan(5);
     for (const [id, field] of sample) {
       const om = new ObjectManager();
+      for (const k of ['syncPost', 'syncPostMultiple', 'syncDelete', 'syncDeleteMultiple', 'syncChanges'] as const) {
+        vi.spyOn(om as any, k).mockResolvedValue(undefined);
+      }
       om.addMultiple(structuredClone(roads), true);
       const history = new HistoryManager(om);
       const snapshot = () => new Map(om.getAll().map(o => [o.id, JSON.stringify({ ...o, updatedAt: undefined, createdAt: undefined })]));
@@ -79,6 +82,7 @@ describe('carriageway scope properties on real roads', () => {
       expect([...undone].filter(([k, v]) => before.get(k) !== v).map(([k]) => k), `${id} ${field} undo`).toEqual([]);
     }
   });
+  afterEach(() => vi.restoreAllMocks());
 });
 
 describe.skipIf(!process.env.VP_OBJECTS)('carriageway scope properties on a project database', () => {

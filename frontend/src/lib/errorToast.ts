@@ -7,9 +7,9 @@ import type { ErrorContext } from './errorCatalogue';
 
 export const ERROR_TOAST_EVENT = 'uos:error-toast';
 
-export interface ErrorToastDetail { error: unknown; context?: ErrorContext; retry?: () => void }
+export interface ErrorToastDetail { error: unknown; context?: ErrorContext; prefix?: string; retry?: () => void }
 
-export function showErrorToast(error: unknown, opts: { context?: ErrorContext; retry?: () => void } = {}): void {
+export function showErrorToast(error: unknown, opts: { context?: ErrorContext; prefix?: string; retry?: () => void } = {}): void {
   if (typeof window === 'undefined' || typeof CustomEvent === 'undefined') return;
   window.dispatchEvent(new CustomEvent<ErrorToastDetail>(ERROR_TOAST_EVENT, { detail: { error, ...opts } }));
 }

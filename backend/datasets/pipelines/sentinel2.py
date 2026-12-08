@@ -104,7 +104,7 @@ def acquire() -> Path:
     for label, item_id in SCENES.items():
         it = _item(item_id)
         ij = d / f"{item_id}.stac-item.json"
-        ij.write_text(json.dumps(it.to_dict(), indent=2))
+        ij.write_text(json.dumps(it.to_dict(), indent=2), encoding="utf-8")
         entries.append(file_entry(ij, url=f"{STAC}/collections/{COLLECTION}/items/{item_id}",
                                   retrieved_at=now_ist(), notes=f"STAC item ({label})"))
         for key, bname in BANDS.items():

@@ -148,10 +148,27 @@ export class ProceduralGeometryGenerator {
   }
 
   private generateBuildingMeshOnGround(building: BuildingObject): MeshData[] {
-    const footprint = building.coordinates;
+    // Strip consecutive duplicates and geojson closing point (first === last) so
+    // triangle fans and wall quads never emit zero-area degenerate triangles.
+    const raw = building.coordinates;
+    const footprint: typeof raw = [];
+    for (let i = 0; i < raw.length; i++) {
+      const pt = raw[i];
+      if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+      const prev = footprint[footprint.length - 1];
+      if (prev && Math.abs(pt[0] - prev[0]) < 1e-9 && Math.abs(pt[1] - prev[1]) < 1e-9) continue;
+      footprint.push(pt);
+    }
+    if (footprint.length > 1) {
+      const first = footprint[0];
+      const last = footprint[footprint.length - 1];
+      if (Math.abs(first[0] - last[0]) < 1e-9 && Math.abs(first[1] - last[1]) < 1e-9) {
+        footprint.pop();
+      }
+    }
     const height = building.height || 10;
     const numPoints = footprint.length;
-    if (numPoints === 0) return [];
+    if (numPoints < 3) return [];
 
     // --- 1. FAR LOD: Flat footprint mesh ---
     const farPositions: number[] = [];

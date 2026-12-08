@@ -57,6 +57,12 @@ export interface AnalysisOutput {
   counts: CountCheck[];
   /** The corridor's demand (veh/h at the run's hour), frozen, for the live view and comparisons. */
   corridorPlan: DemandPlan;
+  /** Corridor supply used by the analysis micro-simulation, carried out so LiveTrafficCore matches it (F1). */
+  supply?: {
+    supplyModel: SupplyModel;
+    desiredSpeedKmh?: Record<string, number>;
+    signalPoints?: readonly (readonly [number, number])[];
+  };
   /** Planned vehicles per hour given a route in the area, and those that cannot reach their destination. */
   routedVph: number;
   unroutedVph: number;
@@ -140,7 +146,20 @@ export async function runAnalysisJob(job: AnalysisJob, onProgress?: (share: numb
   result.areaEmissions = araiAreaEstimate(vkmByKind(assignment));
   onProgress?.(1);
   const routedVph = trips.reduce((n, t) => n + t.vehiclesPerHour, 0) - assignment.unroutedVeh;
-  return { result, counts, corridorPlan, routedVph, unroutedVph: assignment.unroutedVeh, timings: { assignmentMs, simulationMs: Date.now() - t1 }, elapsedMs: Date.now() - t0 };
+  return {
+    result,
+    counts,
+    corridorPlan,
+    supply: {
+      supplyModel: assignment.supplyModel,
+      ...(desiredSpeedKmh ? { desiredSpeedKmh } : {}),
+      ...(simSignals ? { signalPoints: simSignals } : {}),
+    },
+    routedVph,
+    unroutedVph: assignment.unroutedVeh,
+    timings: { assignmentMs, simulationMs: Date.now() - t1 },
+    elapsedMs: Date.now() - t0,
+  };
 }
 
 /** Vehicle-km per hour by class over the whole area assignment (stored path flows × path length × class share of each OD). */

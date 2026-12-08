@@ -48,7 +48,9 @@ import { fetchDiurnalProfile, hourFactor, COUNT_HOURS, type DiurnalProfile, type
 import { compileAreaDemand, fetchCalibratedEdgeFlows, type CalibratedEdgeFlows } from './AreaDemand';
 import { matchPlanToEstimates } from './AreaDemandMatch';
 import { SyntheticDemandSource } from '../demand/syntheticDemandSource';
-import { eighthHourScale } from '../demand/syntheticDemand';
+import { eighthHourScale, type SyntheticCity } from '../demand/syntheticDemand';
+import { overlayScenario, SCENARIO_CITY_NETWORK, setScenarioCityNetworkEnabled, type OverlayReport } from '../demand/scenarioSkeleton';
+import { scenarioDelta, newRoadIds, type ScenarioDelta } from './scenarioDelta';
 import { demoModeStore } from './demoMode';
 import { SYNTHETIC_DEMAND_DEFAULT_ON, SYNTHETIC_DECISION, SYNTHETIC_PARAMS, SYNTHETIC_DATASET_ID } from '../calibration/syntheticDemandDecision';
 import { DEFAULT_SUPPLY } from './supplyParams';
@@ -209,6 +211,8 @@ export interface StoredBaseline {
   baseline: TrafficRunSnapshot;
   plan: DemandPlan;
   roads: DrivableObject[];
+  boundary?: [number, number][];
+  areaRoadIds?: string[];
 }
 export interface BaselineStore {
   get(key: string): Promise<StoredBaseline | undefined>;
@@ -260,6 +264,8 @@ export interface RoadAnalysisState {
   timeProfile?: 'loaded' | 'unavailable';
   /** Inputs the output was computed from (SimulationMode.runFingerprint); a baseline or proposal run with the same fingerprint reuses it. */
   fingerprint?: string;
+  /** Non-null when a proposal analysed without a baseline grew the study area beyond the base city's area. */
+  areaGrowthNote?: string | null;
 }
 
 /** Demand options the user can change. */
@@ -368,6 +374,8 @@ export interface SimulationModeState {
    * (off: not requested); why: the recorded reason it is or is not the default.
    */
   demandModel: { model: 'area-estimate' | 'synthetic'; status: 'off' | 'loading' | 'ready' | 'none'; defaultOn: boolean; why: string; error: string | null };
+  /** Experimental opt-in city-level re-routing for synthetic demand (SCENARIO_CITY_NETWORK.enabled). */
+  cityRerouting: boolean;
   /** p14: the supply model of the area assignment: 'p13' (as before) or 'p14' (Indian urban roads, supplyConfig.ts; docs/urbanos/SUPPLY_P14.md). */
   supplyModel: SupplyModel;
   timeOfDay: TimeOfDayState;
@@ -482,6 +490,7 @@ export class SimulationMode {
     calibration: EMPTY_CALIBRATION,
     supplySet: TUNED_SUPPLY_DEFAULT_ON && TUNED_SUPPLY ? 'tuned' : 'default',
     demandModel: { model: SYNTHETIC_DEMAND_DEFAULT_ON ? 'synthetic' : 'area-estimate', status: 'off', defaultOn: SYNTHETIC_DEMAND_DEFAULT_ON, why: SYNTHETIC_DECISION.reason, error: null },
+    cityRerouting: false,
     supplyModel: SYNTHETIC_DEMAND_DEFAULT_ON ? SYNTHETIC_PARAMS.supplyModel : SUPPLY_MODEL_DEFAULT,
     timeOfDay: { status: 'idle', error: null, profile: null, hour: COUNT_HOURS.AM, day: 'weekday', countPeak: 'PM', factor: 1 },
     section: null,
@@ -511,6 +520,12 @@ export class SimulationMode {
   private triedOsmLoads = new Set<string>();
   private listeners = new Set<() => void>();
   private readonly explorer = new StudyAreaExplorer();
+  /**
+   * The existing city's study area for the area-growth note of a proposal analysed alone (A3). Its own explorer: the
+   * shared one caches its road index and compiled graph by revision, and exploring the base roads with it replaced the
+   * active scenario's cache (AGY_CLAUDE_INTEGRATION_REVIEW.md D1).
+   */
+  private readonly baseExplorer = new StudyAreaExplorer();
   private readonly visualizer = new StudyAreaVisualizer();
   private readonly arrows = new DirectionArrows();
   /** The direction list the arrows (and the highlight index) belong to. */
@@ -528,12 +543,44 @@ export class SimulationMode {
   private lastRecolourAt = 0;
 
   private readonly getRoads: () => DrivableObject[];
+  /** The active scenario's drivable roads as stored (before corrections and speeds), for the scenario delta. */
+  private readonly rawRoads: () => DrivableObject[];
+  /**
+   * The existing city's (base scenario's) drivable roads as stored, set by the engine (TwinCityEngine). With it the
+   * analysis knows what a proposal builds and removes (scenarioDelta.ts): a new road gets no class-typical flow of its
+   * own at the study-area edge, and (SCENARIO_CITY_NETWORK on) the synthetic city routes run on the proposal's roads.
+   * Null (tests, no engine): every road is taken as existing.
+   */
+  public getBaseRoads: (() => DrivableObject[]) | null = null;
+  private deltaCache: { rev: number; delta: ScenarioDelta } | null = null;
+  /** What the active scenario changes in the drivable network against the existing city (empty without getBaseRoads). */
+  public scenarioDelta(): ScenarioDelta {
+    if (!this.getBaseRoads) return scenarioDelta([], []);
+    if (this.deltaCache?.rev === this.revision) return this.deltaCache.delta;
+    const delta = scenarioDelta(this.getBaseRoads(), this.rawRoads());
+    this.deltaCache = { rev: this.revision, delta };
+    return delta;
+  }
+  /** The synthetic city model to route on: the proposal's roads on its skeleton when SCENARIO_CITY_NETWORK is on. */
+  private scenarioCity(): { city: SyntheticCity | undefined; key: string; report: OverlayReport | null } {
+    const city = this.synthetic.city;
+    if (!city || !SCENARIO_CITY_NETWORK.enabled) return { city: undefined, key: '', report: null };
+    const delta = this.scenarioDelta();
+    if (!delta.key) return { city: undefined, key: '', report: null };
+    const o = overlayScenario(city, delta);
+    return { city: o.city, key: delta.key, report: o.report };
+  }
   private readonly osmSource: OsmRoadSource | null;
   private readonly getContext: () => SimulationContext;
   private baselinePlan: DemandPlan | null = null;
+  private baselineBoundary: [number, number][] | null = null;
+  private baselineAreaRoadIds: Set<string> | null = null;
   private baselineContextKey = '';
   private baselineStudyKey = '';
   private comparisonGeneration = 0;
+
+  public getBaselineBoundary(): readonly [number, number][] | null { return this.baselineBoundary; }
+  public getBaselineAreaRoadIds(): ReadonlySet<string> | null { return this.baselineAreaRoadIds; }
   /** Network the road analysis on show ran on, to tell the existing city from a proposal. */
   private analysisNetworkKey: string | null = null;
   /** Demand fitted to observed counts; used by live traffic while set. */
@@ -582,6 +629,7 @@ export class SimulationMode {
     }).catch(() => this.setState({ estimatedTraffic: { status: 'none', id: null, label: null } }));
     // Roads for the simulation: the project's roads with the correction layer (and the OSM
     // one-way implications) applied on top; the stored roads are never changed
+    this.rawRoads = getRoads;
     this.getRoads = () => {
       const raw = getRoads();
       if (this.roadsCache && this.roadsCache.n === raw.length && this.roadsCache.layer === this.correctionLayer && this.roadsCache.enabled === this.correctionsEnabled && this.roadsCache.rev === this.revision) return this.roadsCache.roads;
@@ -1323,8 +1371,10 @@ export class SimulationMode {
       options: {
         demandLevel: this.state.traffic.demandLevel, seed: this.state.traffic.seed,
         watchRoadIds: area.seedRoadIds, watchSegmentKeys: this.state.section?.segmentKeys,
-        signalPoints: this.signalPoints ?? undefined, signalTiming: this.signalTiming,
-        ...(this.supplyModel === 'p14' ? { pcuSet: 'indo-hcm' as const } : {}),
+        signalPoints: out.supply?.signalPoints ?? this.signalPoints ?? undefined,
+        signalTiming: this.signalTiming,
+        ...(out.supply?.desiredSpeedKmh ? { desiredSpeedKmh: out.supply.desiredSpeedKmh } : {}),
+        ...((out.supply?.supplyModel ?? this.supplyModel) === 'p14' ? { pcuSet: 'indo-hcm' as const } : {}),
         ...junctionOptions(context.junctions),
       },
     };
@@ -1482,7 +1532,8 @@ export class SimulationMode {
   public useTunedSupply = TUNED_SUPPLY_DEFAULT_ON && !!TUNED_SUPPLY;
   /** Turns the tuned (estimated) supply set on or off: a saved baseline made with the other setting can no longer be compared. */
   public setTunedSupply(on: boolean) {
-    const next = on && !!TUNED_SUPPLY;
+    // Synthetic model runs strictly with its own pre-registered supply parameters (never mixed with p13 tuned)
+    const next = on && !!TUNED_SUPPLY && !this.useSyntheticDemand;
     if (this.useTunedSupply === next) return;
     this.useTunedSupply = next;
     this.invalidateComparison(STUDY_CHANGED.supply);
@@ -1495,7 +1546,7 @@ export class SimulationMode {
   /** p14: the supply model of the area assignment (supplyConfig.ts). SUPPLY_MODEL_DEFAULT decides the default. */
   public supplyModel: SupplyModel = SYNTHETIC_DEMAND_DEFAULT_ON ? SYNTHETIC_PARAMS.supplyModel : SUPPLY_MODEL_DEFAULT;
   /** Switches the supply model: a saved baseline made with the other model can no longer be compared. */
-  public setSupplyModel(model: SupplyModel) {
+  public setSupplyModel(model: SupplyModel, schedule = true) {
     if (this.supplyModel === model) return;
     this.supplyModel = model;
     this.invalidateComparison(STUDY_CHANGED.supplyModel);
@@ -1504,7 +1555,7 @@ export class SimulationMode {
     if (c.baseline && c.staleReason && STUDY_REASONS.has(c.staleReason) && this.baselineStudyKey === this.studyKey()) this.setState({ comparison: { ...c, staleReason: null } });
     this.buildingBoundsKey = '';
     this.ensureBuildings();
-    if (this.state.area) { this.analysisStale = true; this.scheduleAnalysis(); }
+    if (schedule && this.state.area) { this.analysisStale = true; this.scheduleAnalysis(); }
   }
   /** The supply set an analysis uses now (null: the defaults). */
   public activeSupply(): SupplyParams | null {
@@ -1518,18 +1569,35 @@ export class SimulationMode {
   /** Switches the demand between the area estimate and the synthetic demand: a saved baseline made with the other can no longer be compared. */
   public setSyntheticDemand(on: boolean) {
     if (this.useSyntheticDemand === on) return;
-    // The synthetic demo model is the demand AND the supply model it was evaluated with (p14), as one switch
-    this.setSupplyModel(on ? SYNTHETIC_PARAMS.supplyModel : SUPPLY_MODEL_DEFAULT);
     this.useSyntheticDemand = on;
+    // Never leave tuned supply active alongside synthetic demand
+    if (on && this.useTunedSupply) this.useTunedSupply = false;
+    if (!on && SCENARIO_CITY_NETWORK.enabled) setScenarioCityNetworkEnabled(false);
+    // The synthetic demo model is the demand AND the supply model it was evaluated with (p14), as one switch
+    this.setSupplyModel(on ? SYNTHETIC_PARAMS.supplyModel : SUPPLY_MODEL_DEFAULT, false);
     demoModeStore.set(on);
     this.planCache = null;
     this.invalidateComparison(STUDY_CHANGED.demand);
-    this.setState({ demandModel: { ...this.state.demandModel, model: on ? 'synthetic' : 'area-estimate' } });
+    this.setState({
+      supplySet: this.useTunedSupply ? 'tuned' : 'default',
+      demandModel: { ...this.state.demandModel, model: on ? 'synthetic' : 'area-estimate' },
+      cityRerouting: on ? SCENARIO_CITY_NETWORK.enabled : false,
+    });
     const c = this.state.comparison;
     if (c.baseline && c.staleReason && STUDY_REASONS.has(c.staleReason) && this.baselineStudyKey === this.studyKey()) this.setState({ comparison: { ...c, staleReason: null } });
     // The plan now represents the clock hour (synthetic) or the land-use peak (area estimate): the hour factor follows
     this.setTimeOfDay({});
     if (on) this.ensureSynthetic();
+    if (this.state.area) { this.analysisStale = true; this.scheduleAnalysis(); }
+  }
+  /** Enables or disables experimental city-level re-routing (only available when synthetic demand is active). */
+  public setCityRerouting(on: boolean) {
+    const next = on && this.useSyntheticDemand;
+    if (SCENARIO_CITY_NETWORK.enabled === next && this.state.cityRerouting === next) return;
+    setScenarioCityNetworkEnabled(next);
+    this.planCache = null;
+    this.invalidateComparison(STUDY_CHANGED.demand);
+    this.setState({ cityRerouting: next });
     if (this.state.area) { this.analysisStale = true; this.scheduleAnalysis(); }
   }
   /** Loads the synthetic city model and the area's building trip ends (once each); re-runs the analysis when they arrive. */
@@ -1578,23 +1646,35 @@ export class SimulationMode {
     if (this.calibratedPlan) plan = this.calibratedPlan;
     else if (this.useSyntheticDemand && this.syntheticInUse(area)) {
       // p14: the SYNTHETIC demand of the clock hour (label synthetic; never mixed with the area estimate's parts)
-      const key = contentKey({ synthetic: this.synthetic.city!.id, rev: this.revision, seeds: area.seedRoadIds, range: area.rangeMeters, dir: area.direction, through: settings.through, corr: this.correctionsEnabled, hour, p: SYNTHETIC_PARAMS });
+      // The city routes run on the proposal's roads when the scenario-aware city network is on (same zone OD)
+      const sc = this.scenarioCity();
+      const key = contentKey({ synthetic: this.synthetic.city!.id, rev: this.revision, seeds: area.seedRoadIds, range: area.rangeMeters, dir: area.direction, through: settings.through, corr: this.correctionsEnabled, hour, p: SYNTHETIC_PARAMS, cityNet: sc.key });
       if (this.planCache?.key !== key) {
         const roads = new Map(this.getRoads().map(r => [r.id, r]));
-        const areaKey = contentKey({ rev: this.revision, seeds: area.seedRoadIds, range: area.rangeMeters, dir: area.direction, corr: this.correctionsEnabled, b: area.bounds });
-        this.planCache = { key, plan: this.synthetic.plan(area, roads, hour, settings.through !== false, areaKey, SYNTHETIC_PARAMS.scale, { gatewayBalance: SYNTHETIC_PARAMS.gatewayBalance, gatewayReachM: SYNTHETIC_PARAMS.gatewayReachM, cityCongestion: SYNTHETIC_PARAMS.cityCongestion, cityVdf: SYNTHETIC_PARAMS.cityVdf, gatewayMeter: SYNTHETIC_PARAMS.gatewayMeter }) };
+        const areaKey = contentKey({ rev: this.revision, seeds: area.seedRoadIds, range: area.rangeMeters, dir: area.direction, corr: this.correctionsEnabled, b: area.bounds, cityNet: sc.key });
+        let p = this.synthetic.plan(area, roads, hour, settings.through !== false, areaKey, SYNTHETIC_PARAMS.scale, { gatewayBalance: SYNTHETIC_PARAMS.gatewayBalance, gatewayReachM: SYNTHETIC_PARAMS.gatewayReachM, cityCongestion: SYNTHETIC_PARAMS.cityCongestion, cityVdf: SYNTHETIC_PARAMS.cityVdf, gatewayMeter: SYNTHETIC_PARAMS.gatewayMeter }, sc.city);
+        if (p && sc.report) {
+          const r = sc.report;
+          const built = r.added.map(x => `${x.name} (${x.skeletonClass}, ${(x.lengthM / 1000).toFixed(1)} km, joined ${x.joins.join('/')})`).join('; ');
+          p = { ...p, provenance: { ...p.provenance, cityNetwork: { key: sc.key, added: r.added.length, skipped: r.skipped.length, removedLinks: r.removedLinks },
+            label: `${p.provenance.label} City routes on the proposal's roads (scenario-aware city network, same zone OD): ${built || 'no road added'}${r.removedLinks ? `; ${r.removedLinks} city links removed` : ''}${r.skipped.length ? `; not in the city network: ${r.skipped.map(s => `${s.name} (${s.reason})`).join(', ')}` : ''}. ${r.limits.join(' ')}` } };
+        }
+        this.planCache = { key, plan: p };
       }
       plan = this.planCache.plan;
     } else {
       if (this.useSyntheticDemand) this.ensureSynthetic(area);
       const period = landUse;
       const key = contentKey({ ctx: demandContextKey({ ...this.getContext(), period }), rev: this.revision, seeds: area.seedRoadIds, range: area.rangeMeters, dir: area.direction, through: settings.through, corr: this.correctionsEnabled, edge: this.useCalibratedEdgeFlows ? this.calibratedEdgeFlows?.id ?? null : null, est: this.useEstimatedTraffic ? this.estimatedTraffic?.id ?? null : null,
-        estLu: this.useEstimatedTraffic && this.estimatedLandUse, estMatch: this.useEstimatedTraffic && this.estimatedMatch, sig: this.useEstimatedTraffic && this.estimatedMatch ? this.signalPoints?.length ?? null : null });
+        estLu: this.useEstimatedTraffic && this.estimatedLandUse, estMatch: this.useEstimatedTraffic && this.estimatedMatch, sig: this.useEstimatedTraffic && this.estimatedMatch ? this.signalPoints?.length ?? null : null,
+        built: this.scenarioDelta().added.map(r => r.id).sort() });
       if (this.planCache?.key !== key) {
         const ctx = { ...this.getContext(), period };
         const roads = new Map(this.getRoads().map(r => [r.id, r]));
         const est = this.useEstimatedTraffic ? this.estimatedTraffic : null;
-        let compiled = compileAreaDemand(ctx, area, roads, { through: settings.through, calibratedEdgeFlows: this.useCalibratedEdgeFlows ? this.calibratedEdgeFlows : null, estimatedTraffic: est, estimatedLandUse: !!est && this.estimatedLandUse });
+        const built = newRoadIds(this.scenarioDelta());
+        let compiled = compileAreaDemand(ctx, area, roads, { through: settings.through, calibratedEdgeFlows: this.useCalibratedEdgeFlows ? this.calibratedEdgeFlows : null, estimatedTraffic: est, estimatedLandUse: !!est && this.estimatedLandUse,
+          ...(built.size ? { newRoadIds: built } : {}) });
         // Matched to the estimated main-road flows (estimated, project-level, not for decisions); through traffic switched
         // off is the user's what-if and is left unmatched
         if (compiled && est && this.estimatedMatch && settings.through !== false) {
@@ -1684,6 +1764,10 @@ export class SimulationMode {
       profile: this.state.timeOfDay.status === 'ready',
       // Signal timing (Webster or equal split) is not part of the roads: a run under the other timing is another case (docs/OVERHAUL.md §25)
       signalTiming: this.signalTiming,
+      // Keep default, tuned, and synthetic configurations strictly separate
+      supplySet: this.useSyntheticDemand ? 'synthetic' : this.useTunedSupply ? 'tuned' : 'default',
+      cityRerouting: this.useSyntheticDemand && SCENARIO_CITY_NETWORK.enabled,
+      activeSupply: this.activeSupply(),
       // p14: the supply model and the building frontage it read (p13 adds nothing)
       ...(this.supplyModel === 'p14' ? { supplyModel: 'p14', buildings: this.buildingPoints?.length ?? null } : {}) });
   }
@@ -1760,8 +1844,25 @@ export class SimulationMode {
       this.runningAnalysis = null;
       this.analysisNetworkKey = networkKey;
       const seedKey = seedKeyOf(area.seedRoadIds);
-      this.keepResult(key, networkKey, { status: 'ready', progress: 1, output, error: null, hour, demandVph, key, hourFactor, timeProfile, fingerprint, seedKey });
-      this.setState({ analysis: { status: 'ready', progress: 1, output, error: null, hour, demandVph, key, hourFactor, timeProfile, fingerprint, seedKey },
+      let areaGrowthNote: string | null = null;
+      if (!this.state.comparison.baseline && this.getBaseRoads && this.scenarioDelta().added.length > 0) {
+        const baseRoads = this.getBaseRoads();
+        const baseIds = new Set(baseRoads.map(r => r.id));
+        // A studied road the proposal builds has no study area in the existing city (exploring it there threw and
+        // turned the finished analysis into an error)
+        if (!area.seedRoadIds.some(id => baseIds.has(id))) {
+          areaGrowthNote = 'Not comparable with the existing city: the studied road is new in this proposal, so the existing city has no study area here.';
+        } else {
+          try {
+            const baseArea = this.baseExplorer.explore(baseRoads, this.revision, { seedRoadIds: area.seedRoadIds, rangeMeters: area.rangeMeters, direction: area.direction, corridor: false });
+            if (boundaryGrewBeyondM(baseArea.boundary.map(b => [b.coordinates[0], b.coordinates[1]]), area.boundary, 50)) {
+              areaGrowthNote = 'Not comparable with the existing city: the study area grew with the new road.';
+            }
+          } catch { /* a note only: the analysis itself stands */ }
+        }
+      }
+      this.keepResult(key, networkKey, { status: 'ready', progress: 1, output, error: null, hour, demandVph, key, hourFactor, timeProfile, fingerprint, seedKey, areaGrowthNote });
+      this.setState({ analysis: { status: 'ready', progress: 1, output, error: null, hour, demandVph, key, hourFactor, timeProfile, fingerprint, seedKey, areaGrowthNote },
         comparison: { ...this.state.comparison, showingProposal: this.showsProposal(this.state.comparison.baseline) } });
       this.clearAnalysisStopNotice();
       this.redrawOverlay();
@@ -1842,7 +1943,9 @@ export class SimulationMode {
   private saveBaseline(baseline: TrafficRunSnapshot, plan: DemandPlan) {
     const seedRoadIds = [...this.state.seedRoadIds];
     const rec: StoredBaseline = { v: BASELINE_STORE_VERSION, savedAt: new Date().toISOString(), studyKey: this.baselineStudyKey, contextKey: this.baselineContextKey, seedRoadIds,
-      baseline, plan, roads: [...(this.baselineRoads?.values() ?? [])].map(compactRoad) };
+      baseline, plan, roads: [...(this.baselineRoads?.values() ?? [])].map(compactRoad),
+      ...(this.baselineBoundary ? { boundary: this.baselineBoundary } : {}),
+      ...(this.baselineAreaRoadIds ? { areaRoadIds: [...this.baselineAreaRoadIds] } : {}) };
     this.restoreTried.add(seedKeyOf(seedRoadIds));
     this.restoreMissing.delete(rec.studyKey);
     void this.baselineStore.put(seedKeyOf(seedRoadIds), rec).catch(() => {});
@@ -1876,6 +1979,8 @@ export class SimulationMode {
       if ((this.getContext().scenarioId ?? 'current') === rec.baseline.scenarioId && this.currentNetworkKey() !== rec.baseline.networkKey) { this.restoreTried.delete(key); return false; }
       this.baselinePlan = rec.plan;
       this.baselineRoads = new Map(rec.roads.map(r => [r.id, r]));
+      this.baselineBoundary = rec.boundary ?? null;
+      this.baselineAreaRoadIds = rec.areaRoadIds ? new Set(rec.areaRoadIds) : null;
       this.baselineContextKey = rec.contextKey;
       this.baselineStudyKey = rec.studyKey;
       this.setState({ comparison: { baseline: rec.baseline, current: null, result: null, staleReason: null, running: false, progress: 1, demandChanged: false, showingProposal: this.showsProposal(rec.baseline), restoredAt: rec.savedAt } });
@@ -1973,6 +2078,12 @@ export class SimulationMode {
     const t = this.state.traffic;
     return contentKey({ plan: this.keyOfPlan(plan), net: this.currentNetworkKey(), study: this.studyKey(), section: this.state.section?.segmentKeys ?? null,
       hourFactor, seeds: [...seeds], measureS, warmupS: DEFAULT_ANALYSIS.warmupS, demandLevel: t.demandLevel, seed: t.seed, signalTiming: this.signalTiming,
+      supplyModel: this.supplyModel,
+      supplySet: this.useSyntheticDemand ? 'synthetic' : this.useTunedSupply ? 'tuned' : 'default',
+      activeSupply: this.activeSupply(),
+      buildings: this.supplyModel === 'p14' ? this.buildingPoints?.length ?? null : null,
+      localCostFactor: this.useSyntheticDemand && SYNTHETIC_PARAMS.localCostFactor ? SYNTHETIC_PARAMS.localCostFactor : null,
+      signalWarrantScale: this.warrantOption(plan).signalWarrantScale ?? null,
       counts: this.state.calibration.dataset ? true : false });
   }
   /** Fingerprint of the road analysis now running (null when none). */
@@ -2073,6 +2184,8 @@ export class SimulationMode {
       void this.recordRun(baseline);
       this.baselinePlan = structuredClone(plan);
       this.baselineRoads = new Map(structuredClone(this.getRoads()).map(r => [r.id, r]));
+      this.baselineBoundary = area.boundary.map(b => [b.coordinates[0], b.coordinates[1]]);
+      this.baselineAreaRoadIds = new Set(area.segments.map(s => s.roadId));
       this.baselineContextKey = contextKey;
       this.baselineStudyKey = studyKey;
       this.setState({ comparison: { baseline, current: null, result: null, staleReason: null, running: false, progress: 1, demandChanged: false, showingProposal: this.showsProposal(baseline), restoredAt: null } });
@@ -2107,16 +2220,25 @@ export class SimulationMode {
     const generation = ++this.comparisonGeneration;
     this.setState({ comparison: { ...this.state.comparison, running: true, progress: 0, staleReason: null, demandChanged } });
     try {
-      const plan = opts.withNewDemand && demandChanged ? this.studyPlan() : frozen!;
+      // Scenario-aware city network (SCENARIO_CITY_NETWORK, synthetic demand only): the zone OD is held at the baseline's,
+      // and the area's cut of it is taken again on the proposal's city routes, so trips that switch to a new road from
+      // beyond the study area reach it (frozen area demand cannot: ProposedRoadAttraction.test.ts, river case)
+      const recut = !(opts.withNewDemand && demandChanged) && SCENARIO_CITY_NETWORK.enabled && frozen!.provenance.source === 'synthetic' && !!this.scenarioDelta().key && this.syntheticInUse()
+        ? this.studyPlan() : null;
+      const cityRecut = !!recut?.provenance.cityNetwork && recut.trips.length > 0;
+      const plan = opts.withNewDemand && demandChanged ? this.studyPlan() : cityRecut ? recut! : frozen!;
       if (!plan?.trips.length) throw new Error('The proposal has no OD demand to run.');
       // The baseline's seeds, not whatever analysisSeeds holds now: same demand, hour and seeds by construction
       const output = await this.runJob(plan, baseline!.durationS, generation, baseline!.inputs?.seeds);
       if (generation !== this.comparisonGeneration) return null;
       const current = this.snapshotOf(output, plan, baseline!.durationS);
       const result = compareAnalyses(baseline!.analysis, output, { before: this.baselineRoads ?? new Map(), after: new Map(this.getRoads().map(r => [r.id, r])) },
-        { before: baseline!.demandVph, after: current.demandVph }, baseline!.inputs ? { before: baseline!.inputs, after: current.inputs, newDemand: !!opts.withNewDemand && demandChanged } : undefined,
-        demandByClass(plan, baseline!.hourFactor), this.state.closedRoads.length ? { closedRoadNames: this.state.closedRoads.map(c => c.name || 'the studied road') } : undefined);
+        { before: baseline!.demandVph, after: current.demandVph }, baseline!.inputs ? { before: baseline!.inputs, after: current.inputs, newDemand: (!!opts.withNewDemand && demandChanged) || cityRecut } : undefined,
+        demandByClass(plan, baseline!.hourFactor), { ...(this.state.closedRoads.length ? { closedRoadNames: this.state.closedRoads.map(c => c.name || 'the studied road') } : {}), ...(cityRecut ? { cityRecut: true } : {}) });
       if (demandChanged && !opts.withNewDemand) result.caveats.unshift('The land use changed since the baseline. This comparison holds the demand at the baseline\'s, so it shows the effect of the road changes alone.');
+      if (!cityRecut && this.baselineBoundary && this.state.area?.boundary && boundaryGrewBeyondM(this.baselineBoundary, this.state.area.boundary, 50)) {
+        result.caveats.push("The proposal connects this study area to roads beyond the existing city's study area. Frozen area demand has no trips from there, so traffic diverted from elsewhere in the city is not shown.");
+      }
       // The proposal run is recorded with the comparison's summary, so the planning-project report (backend PDF) can print it
       void this.recordRun(current, comparisonRunRecord(result, baseline!, this.state.closedRoads.length ? this.state.seedRoadIds : this.state.area?.seedRoadIds ?? []));
       this.setState({ comparison: { ...this.state.comparison, baseline, current, result, staleReason: null, running: false, progress: 1, demandChanged } });
@@ -2521,6 +2643,8 @@ export class SimulationMode {
   public clearBaseline() {
     this.comparisonGeneration++;
     this.baselinePlan = null;
+    this.baselineBoundary = null;
+    this.baselineAreaRoadIds = null;
     this.comparisonRun?.cancel();
     this.baselineRoads = null;
     this.setState({ comparison: { baseline: null, current: null, result: null, staleReason: null, running: false, progress: 0, demandChanged: false, showingProposal: false } });
@@ -2642,4 +2766,26 @@ export function comparisonRunRecord(c: import('./ScenarioComparison').Comparison
       .map(x => ({ label: x.label, delayBefore: r1(x.delayBefore), delayAfter: r1(x.delayAfter), losBefore: x.losBefore, losAfter: x.losAfter })),
     caveats: c.caveats.slice(0, 8),
   };
+}
+
+/** True when any proposal boundary crossing is more than `thresholdM` from every baseline boundary crossing. */
+export function boundaryGrewBeyondM(
+  baseline: readonly [number, number][],
+  proposal: readonly { coordinates: [number, number, number] }[],
+  thresholdM = 50,
+): boolean {
+  if (!baseline.length || !proposal.length) return false;
+  for (const p of proposal) {
+    const [lon, lat] = p.coordinates;
+    const kx = 111320 * Math.cos((lat * Math.PI) / 180);
+    let minD2 = Infinity;
+    for (const [bLon, bLat] of baseline) {
+      const dx = (lon - bLon) * kx;
+      const dy = (lat - bLat) * 111320;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < minD2) minD2 = d2;
+    }
+    if (minD2 > thresholdM * thresholdM) return true;
+  }
+  return false;
 }

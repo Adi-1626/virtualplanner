@@ -11,7 +11,7 @@ import { CrossSectionPanel } from './design/CrossSectionPanel';
 import { BusPriorityPanel, MetroCorridorPanel, StreetElementInspector } from './design/StreetDesignPanels';
 import { FeasibilityPanel } from './FeasibilityPanel';
 import { isProposalObject } from '../engine/feasibility/proposal';
-import { TYPE_LABELS } from '../engine/objects/builtBy';
+import { isUserBuilt, TYPE_LABELS } from '../engine/objects/builtBy';
 import { rebalanceSplit } from '../engine/simulation/modeSplit';
 import { AlignmentInspector, GatewayEditor, MetroLineEditor, MetroStationEditor, UtilityEditor, ZoneEditor } from './design/TransitUndergroundEditors';
 import { utilityLayerId } from '../engine/layers/LayerManager';
@@ -24,7 +24,7 @@ import type { CityObject, RoadObject, BuildingObject, JunctionObject, UtilityObj
 import { getFlyoverConnectionStatus, rampJoins } from '../engine/objects/flyoverHelper';
 import { commitRoadFieldEdit, flyoverFieldUpdates } from '../engine/editing/roadEdits';
 import { LaneScopeControl } from './LaneScopeControl';
-import { JunctionOffer } from './JunctionPanel';
+import { JunctionOffer, ConnectionJunctionControls } from './JunctionPanel';
 import { getLaneEditScope, laneEditApplied } from './laneScopeStore';
 
 /** Build mode: edit the selected object. */
@@ -87,11 +87,16 @@ export const PropertiesPanel: React.FC = () => {
     };
 
     const refreshSelected = () => {
-      // Refresh the selected object details if it was updated
+      // Refresh the selected object details if it was updated (or clear if an unsaved add rolled back)
       const activeSelection = engineInstance.selection.getSelection();
-      if (activeSelection.length > 0) {
+      if (activeSelection.length > 0 && !activeSelection[0].startsWith('debug_')) {
         const current = engineInstance.objects.getById(activeSelection[0]);
-        if (current) setSelectedObj({ ...current });
+        if (current) {
+          setSelectedObj({ ...current });
+        } else {
+          setSelectedObj(null);
+          engineInstance.selection.clearSelection();
+        }
       }
     };
 
@@ -248,12 +253,19 @@ export const PropertiesPanel: React.FC = () => {
     if (selectedObj.type === 'road') {
       const isLanes = field === 'lanesForward' || field === 'lanesBackward';
       const scope = getLaneEditScope(selectedObj.id);
+      const targetId = selectedObj.id;
+      const targetName = selectedObj.name;
       const done = commitRoadFieldEdit(engineInstance.objects, engineInstance.history, selectedObj as RoadObject, field, value, scope, engineInstance.simMode.roadView);
       setSelectedObj(done.selected);
       if (isLanes) {
         laneEditApplied();
-        if (done.ids.length > 1) (window as any).showToast?.(`Lanes changed on ${done.ids.length} pieces of ${selectedObj.name || 'this road'} running this way.`, 'info');
-        else if (scope === 'segment') (window as any).showToast?.('Lanes changed on the selected segment only.', 'info');
+        if (done.ids.length > 1 || scope === 'segment') {
+          void engineInstance.objects.whenSaveSettled(targetId).then((saved) => {
+            if (!saved) return;
+            if (done.ids.length > 1) (window as any).showToast?.(`Lanes changed on ${done.ids.length} pieces of ${targetName || 'this road'} running this way.`, 'info');
+            else if (scope === 'segment') (window as any).showToast?.('Lanes changed on the selected segment only.', 'info');
+          });
+        }
       }
       return;
     }
@@ -274,8 +286,10 @@ export const PropertiesPanel: React.FC = () => {
     // Coalesce per object+field so typing or dragging a slider is one Undo step
     engineInstance.history.recordUpdates([{ before: selectedObj, after: merged }, ...followers], `Update ${selectedObj.name || selectedObj.id} ${field}`, `${selectedObj.id}:${field}`);
     setSelectedObj(merged);
-    engineInstance.objects.update(selectedObj.id, updates);
-    for (const f of followers) engineInstance.objects.update(f.after.id, { elevation: (f.after as MetroStationObject).elevation });
+    engineInstance.objects.batchSaves(() => {
+      engineInstance.objects.update(selectedObj.id, updates);
+      for (const f of followers) engineInstance.objects.update(f.after.id, { elevation: (f.after as MetroStationObject).elevation });
+    });
   };
 
   const handleDelete = () => {
@@ -283,12 +297,15 @@ export const PropertiesPanel: React.FC = () => {
     setShowDeleteConfirm(true);
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!selectedObj) return;
-    engineInstance.deleteObjectWithHistory(selectedObj.id);
+    const targetId = selectedObj.id;
+    const deleted = engineInstance.deleteObjectWithHistory(targetId, { allowBase: true });
     setSelectedObj(null);
     setShowDeleteConfirm(false);
-    (window as any).showToast?.('Object deleted', 'info');
+    if (!deleted) return;
+    const synced = await engineInstance.objects.whenDeleteSettled(targetId);
+    if (synced) (window as any).showToast?.('Object deleted', 'info');
   };
 
   if (showFeasibility && isProposalObject(selectedObj)) {
@@ -391,6 +408,7 @@ export const PropertiesPanel: React.FC = () => {
               </button>
             )}
             {selectedObj.type === 'road' && (selectedObj as RoadObject).osmProvenance && <JunctionOffer road={selectedObj as RoadObject} />}
+            {selectedObj.type === 'road' && !(selectedObj as RoadObject).osmProvenance && <ConnectionJunctionControls road={selectedObj as RoadObject} />}
             {(selectedObj.type === 'road' || selectedObj.type === 'flyover' || selectedObj.type === 'metro_flyover') && (
               <RoadEditor r={selectedObj as any} onUpdate={handleUpdateField} isFlyover={selectedObj.type === 'flyover' || selectedObj.type === 'metro_flyover'} />
             )}
@@ -570,11 +588,13 @@ export const PropertiesPanel: React.FC = () => {
       <ConfirmDialog
         isOpen={showDeleteConfirm}
         title="Delete"
-        message={`Delete "${selectedObj?.name || selectedObj?.type || 'this object'}"? You can undo this with Ctrl+Z.`}
+        message={selectedObj?.scenarioId === 'base' && !isUserBuilt(selectedObj)
+          ? `Delete "${selectedObj?.name || selectedObj?.type || 'this object'}" from Current City (Base)? This removes existing city data from the base scenario. You can undo this with Ctrl+Z.`
+          : `Delete "${selectedObj?.name || selectedObj?.type || 'this object'}"? You can undo this with Ctrl+Z.`}
         confirmText="Delete"
         cancelText="Cancel"
         isDestructive={true}
-        onConfirm={handleConfirmDelete}
+        onConfirm={() => { void handleConfirmDelete(); }}
         onCancel={() => setShowDeleteConfirm(false)}
       />
     </div>
@@ -1255,10 +1275,10 @@ const BuildingEditorDraft: React.FC<{
 
         {/* Trip Generation */}
         <div className="space-y-1.5 border-t border-white/5 pt-2.5">
-          <label className="text-xs text-slate-400 uppercase font-semibold">Trip Generation Rates</label>
+          <label className="text-xs text-slate-400 uppercase font-semibold">Trip Generation (Daily 24h / Peak trips/h)</label>
           <div className="grid grid-cols-3 gap-1.5">
-            <div className="flex flex-col bg-slate-950/40 p-1.5 rounded">
-              <span className="text-xs text-slate-400 block text-center">Daily</span>
+            <div className="flex flex-col bg-slate-950/40 p-1.5 rounded" title="Total 24-hour person trips (trips/day)">
+              <span className="text-xs text-slate-400 block text-center">Daily (24h)</span>
               <input
                 type="number"
                 value={draft.activityProfile?.tripGeneration?.dailyTrips ?? 0}
@@ -1266,8 +1286,8 @@ const BuildingEditorDraft: React.FC<{
                 className="bg-transparent text-center font-mono text-xs text-slate-200 focus:outline-none w-full mt-0.5"
               />
             </div>
-            <div className="flex flex-col bg-slate-950/40 p-1.5 rounded">
-              <span className="text-xs text-slate-400 block text-center">AM Peak</span>
+            <div className="flex flex-col bg-slate-950/40 p-1.5 rounded" title="AM peak-hour trips per hour (trips/h)">
+              <span className="text-xs text-slate-400 block text-center">AM Peak (/h)</span>
               <input
                 type="number"
                 value={draft.activityProfile?.tripGeneration?.amPeakTrips ?? 0}
@@ -1275,8 +1295,8 @@ const BuildingEditorDraft: React.FC<{
                 className="bg-transparent text-center font-mono text-xs text-slate-200 focus:outline-none w-full mt-0.5"
               />
             </div>
-            <div className="flex flex-col bg-slate-950/40 p-1.5 rounded">
-              <span className="text-xs text-slate-400 block text-center">PM Peak</span>
+            <div className="flex flex-col bg-slate-950/40 p-1.5 rounded" title="PM peak-hour trips per hour (trips/h)">
+              <span className="text-xs text-slate-400 block text-center">PM Peak (/h)</span>
               <input
                 type="number"
                 value={draft.activityProfile?.tripGeneration?.pmPeakTrips ?? 0}

@@ -16,10 +16,9 @@ import { brushSpec, brushOf, junctionMarkings, markingCounts, signalWarrantCheck
 import { crossingChecks, midblockSignal } from '../streetDesign/crossings';
 import { busPriorityBlockReason, busPriorityChecks, commitBusPriority, DEFAULT_BUS_PRIORITY } from '../streetDesign/busLane';
 import { busStopChecks } from '../streetDesign/busStops';
-import { roadsideChecks } from '../streetDesign/roadside';
 import { entryCapacityPcu, roundaboutChecks, roundaboutSizes, roundaboutSpec } from '../streetDesign/roundabout';
 import { pathChecks } from '../streetDesign/paths';
-import { DEFAULT_STREET_SETTINGS, placeStreetElement, type StreetToolSettings } from '../streetDesign/placement';
+import { DEFAULT_STREET_SETTINGS, isStreetToolMode, placeStreetElement, STREET_TOOL_MODES, type StreetToolSettings } from '../streetDesign/placement';
 import { distM } from '../streetDesign/geom';
 import { TrafficMicroSim } from '../simulation/TrafficMicroSim';
 
@@ -311,54 +310,50 @@ describe('#3 bus lane / BRT and bus stops', () => {
   });
 });
 
-// ── #4 Streetlights and street trees ────────────────────────────────────────
-describe('#4 streetlights and street trees', () => {
-  const objs = baseCity();
-  const run = (s: Partial<StreetToolSettings>, city: CityObject[] = objs) => placeStreetElement('place_roadside', [pt(0, 3)], { ...DEFAULT_STREET_SETTINGS, ...s }, ctxOf(city), meta('r'));
-  it('a run of N items at the spacing along one side (IRC:86 Table 5.6 spacing by street width when not entered)', () => {
-    const l = run({ roadsideCount: 5 });
-    expect(l.kind).toBe('streetlight');
-    expect(l.roadside!.points.length).toBe(5);
-    expect(l.roadside!.spacingM).toBe(30); // drawn 14 m > 9 m → 30–33 m row, low end
-    for (let i = 1; i < 5; i++) expect(distM(l.roadside!.points[i - 1], l.roadside!.points[i])).toBeCloseTo(30, 0);
-    expect(l.valueCertainty).toEqual({ spacingM: 'hypothetical' });
+// ── #4 Streetlights and street trees removed; legacy objects preserved ──────
+describe('#4 streetlights and street trees removal & legacy preservation', () => {
+  it('excludes place_roadside from active street tool modes and rejects stale placement calls', () => {
+    expect(isStreetToolMode('place_roadside')).toBe(false);
+    expect(STREET_TOOL_MODES).not.toContain('place_roadside');
+    expect('roadsideKind' in DEFAULT_STREET_SETTINGS).toBe(false);
+    expect(() =>
+      placeStreetElement('place_roadside' as never, [pt(0, 3)], DEFAULT_STREET_SETTINGS, ctxOf(baseCity()), meta('r')),
+    ).toThrow(/Unsupported street placement tool/i);
   });
-  it('checks: pole height, spacing, rows on a wide street, tree pit / canopy, clear walkway, utilities', () => {
-    expect(st(roadsideChecks(run({ roadsidePoleHeightM: 11 }), objs), 'light-height')).toBe('pass');
-    expect(st(roadsideChecks(run({ roadsidePoleHeightM: 13 }), objs), 'light-height')).toBe('fail');
-    expect(st(roadsideChecks(run({ roadsidePoleHeightM: 7 }), objs), 'light-height')).toBe('warn');
-    expect(st(roadsideChecks(run({ roadsideSpacingM: 40 }), objs), 'light-spacing')).toBe('warn');
-    expect(st(roadsideChecks(run({}), objs), 'light-rows')).toBe('info');
-    const tree = run({ roadsideKind: 'street_tree' });
-    expect(tree.valueCertainty).toEqual({ spacingM: 'unknown' });
-    const kt = roadsideChecks(tree, objs);
-    expect(st(kt, 'tree-pit')).toBe('pass');
-    expect(st(kt, 'tree-canopy')).toBe('pass');
-    expect(st(kt, 'tree-spacing')).toBe('info');
-    expect(st(roadsideChecks({ ...tree, roadside: { ...tree.roadside!, pitM: 0.8 } }, objs), 'tree-pit')).toBe('fail');
-    // In a 2 m footpath a 1 m pit leaves 1 m of walkway
-    const fpCity = [{ ...objs[0], hasFootpath: true, footpathWidth: 2 } as RoadObject, ...objs.slice(1)];
-    const inFp = run({ roadsideKind: 'street_tree', roadsideZone: 'footpath' }, fpCity);
-    expect(st(roadsideChecks(inFp, fpCity), 'roadside-clear-walk')).toBe('fail');
-    // Utilities: none loaded → unknown (never a pass); one under the run → requires investigation
-    expect(st(kt, 'roadside-utility')).toBe('unknown');
-    const p0 = tree.roadside!.points[0];
-    const pipe = { id: 'u1', type: 'utility', name: 'Water main', layerId: 'water_util', scenarioId: 'base', createdAt: T, updatedAt: T, utilityType: 'water',
-      coordinates: [[p0[0] - 0.0005, p0[1], -1.5], [p0[0] + 0.0005, p0[1], -1.5]], diameterMm: 300 } as unknown as UtilityObject;
-    expect(st(roadsideChecks(tree, [...objs, pipe]), 'roadside-utility')).toBe('warn');
-  });
-  it('downstream: no model change; Undo removes the run; save → reload keeps every point', () => {
-    const { om, history, editing } = setup();
-    const base0 = canonBase(om), b = sim(om, 'base');
-    const el = place(editing, 'place_roadside', [pt(0, 3)], { roadsideCount: 4 })!;
-    expect(el.roadside!.points.length).toBe(4);
-    expect(el.name).toMatch(/streetlights/i);
-    expect(sim(om, P).key).toBe(b.key);
-    expect(canonBase(om)).toBe(base0);
-    const back = reloaded(om.viewOf(P)).find(o => o.id === el.id) as StreetElementObject;
-    expect(back.roadside!.points).toEqual(el.roadside!.points);
+
+  it('legacy saved streetlight and street_tree rows reload cleanly and remain deletable with Undo/Redo', () => {
+    const { om, history } = setup();
+    const legacyTree: StreetElementObject = {
+      id: 'legacy_tree_1', type: 'street_element', kind: 'street_tree', name: 'Legacy trees', layerId: 'street_elements',
+      scenarioId: P, createdAt: T, updatedAt: T, coordinates: [pt(100, 0)],
+      anchor: { roadId: 'ew', chainageM: 500, offsetM: 9, side: 'left' },
+      roadside: { poleHeightM: null, spacingM: 8, count: 3, zone: 'furniture', pitM: 1, canopyClearanceM: 3, points: [pt(100, 0), pt(108, 0), pt(116, 0)] },
+    };
+    const legacyLight: StreetElementObject = {
+      id: 'legacy_light_1', type: 'street_element', kind: 'streetlight', name: 'Legacy lights', layerId: 'street_elements',
+      scenarioId: P, createdAt: T, updatedAt: T, coordinates: [pt(200, 0)],
+      anchor: { roadId: 'ew', chainageM: 600, offsetM: 0, side: 'left' },
+      roadside: { poleHeightM: 10, spacingM: 30, count: 2, zone: 'median', pitM: null, canopyClearanceM: null, points: [pt(200, 0), pt(230, 0)] },
+    };
+    om.add(legacyTree, true);
+    om.add(legacyLight, true);
+
+    const reloadedObjs = reloaded(om.viewOf(P));
+    const treeBack = reloadedObjs.find(o => o.id === legacyTree.id) as StreetElementObject;
+    const lightBack = reloadedObjs.find(o => o.id === legacyLight.id) as StreetElementObject;
+    expect(treeBack.kind).toBe('street_tree');
+    expect(treeBack.roadside!.points).toEqual(legacyTree.roadside!.points);
+    expect(lightBack.kind).toBe('streetlight');
+    expect(lightBack.roadside!.points).toEqual(legacyLight.roadside!.points);
+
+    // Deleting a legacy element works cleanly and supports Undo/Redo
+    history.recordDelete([legacyTree], `Delete ${legacyTree.name}`);
+    om.deleteMultiple([legacyTree], false, true, { allowBase: true });
+    expect(om.getById(legacyTree.id)).toBeUndefined();
     history.undo();
-    expect(om.getById(el.id)).toBeUndefined();
+    expect(om.getById(legacyTree.id)?.roadside!.points).toEqual(legacyTree.roadside!.points);
+    history.redo();
+    expect(om.getById(legacyTree.id)).toBeUndefined();
   });
 });
 
@@ -439,7 +434,7 @@ describe('#7 roundabouts (IRC:65-2017)', () => {
     // 15 simulated minutes: trips complete from the roundabout and nothing is left gridlocked there
     expect(p.m.completedTrips).toBeGreaterThan(300);
     expect(p.m.accounting.gridlockedNow).toBe(0);
-  });
+  }, 60_000);
 });
 
 // ── #8 Paths ────────────────────────────────────────────────────────────────

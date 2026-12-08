@@ -1,3 +1,4 @@
+-c constraints.txt
 fastapi>=0.100.0       # MIT
 uvicorn>=0.22.0        # BSD-3-Clause
 sqlalchemy>=2.0.0      # MIT

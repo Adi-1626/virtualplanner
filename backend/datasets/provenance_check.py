@@ -149,7 +149,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     rep = check(Path(a.root) if a.root else None, a.hash, a.max_hash_mb * 1024 * 1024)
     if a.json:
-        Path(a.json).write_text(json.dumps(rep, indent=1))
+        Path(a.json).write_text(json.dumps(rep, indent=1), encoding="utf-8")
     print(json.dumps({"root": rep["root"], "derived_versions": rep["derived_versions"], "tally": rep["tally"]}, indent=1))
     for p in rep["problems"]:
         print("PROBLEM:", p)

@@ -15,7 +15,6 @@ import { SD, sdLabel } from '../../engine/streetDesign/sources';
 import { metroCorridorChecks, isMetroViaduct } from '../../engine/streetDesign/metroSetback';
 import { crossingChecks } from '../../engine/streetDesign/crossings';
 import { busStopChecks } from '../../engine/streetDesign/busStops';
-import { roadsideChecks, withRunPoints } from '../../engine/streetDesign/roadside';
 import { roundaboutChecks, roundaboutSizes, CATEGORY_LABEL, CATEGORY_RANGE, DEFAULT_ICD } from '../../engine/streetDesign/roundabout';
 import { pathChecks, PATH_LABEL, LEVEL_LABEL } from '../../engine/streetDesign/paths';
 import { busPriorityChecks, busPriorityBlockReason, commitBusPriority, DEFAULT_BUS_PRIORITY, type BusPrioritySpec } from '../../engine/streetDesign/busLane';
@@ -97,26 +96,6 @@ export const StreetToolSettingsPanel: React.FC<{ mode: EditingMode }> = ({ mode 
       <p className="text-[11px] text-slate-500">Click on the side of the road the stop serves. Shelter {SD.busShelterLengthM.value} × {SD.busShelterDepthM.value} m (Pune USDG). Bus lanes / BRT: select the road.</p>
     </div>
   );
-  if (mode === 'place_roadside') return (
-    <div className="flex flex-col gap-2" data-testid="tool-setting-roadside">
-      <label className={lbl}>Element
-        <select className={inputCls} value={s.roadsideKind} onChange={ev => set(() => { s.roadsideKind = ev.target.value as typeof s.roadsideKind; })}>
-          <option value="streetlight">Streetlights</option><option value="street_tree">Street trees</option>
-        </select>
-      </label>
-      <div className="grid grid-cols-2 gap-2">
-        <label className={lbl}>Count<input type="number" min={1} max={200} step={1} className={inputCls} value={s.roadsideCount} onChange={ev => set(() => { s.roadsideCount = Math.max(1, Math.round(Number(ev.target.value) || 1)); })} /></label>
-        <label className={lbl}>Spacing (m)<input type="number" min={1} step={1} className={inputCls} placeholder={s.roadsideKind === 'streetlight' ? 'IRC:86 Table 5.6' : '8 (assumed)'} value={s.roadsideSpacingM ?? ''} onChange={ev => set(() => { s.roadsideSpacingM = ev.target.value === '' ? null : num(ev.target.value); })} /></label>
-        {s.roadsideKind === 'streetlight' && <label className={lbl}>Pole height (m)<input type="number" min={3} max={20} step={0.5} className={inputCls} value={s.roadsidePoleHeightM} onChange={ev => set(() => { s.roadsidePoleHeightM = num(ev.target.value) ?? s.roadsidePoleHeightM; })} /></label>}
-        <label className={lbl}>Strip
-          <select className={inputCls} value={s.roadsideZone} onChange={ev => set(() => { s.roadsideZone = ev.target.value as typeof s.roadsideZone; })}>
-            <option value="furniture">Furniture / tree strip</option><option value="footpath">Footpath</option><option value="median">Median</option>
-          </select>
-        </label>
-      </div>
-      <p className="text-[11px] text-slate-500">Click on the side of the road; the run goes along the road's drawn direction from the click. Placement is data; the 3D models come with the realistic visuals.</p>
-    </div>
-  );
   if (mode === 'place_roundabout') {
     const range = CATEGORY_RANGE[s.roundaboutCategory];
     const icd = s.roundaboutIcdM ?? DEFAULT_ICD[s.roundaboutCategory];
@@ -161,11 +140,7 @@ function useScenarioObjects(dep: unknown): CityObject[] {
 }
 
 function update(el: StreetElementObject, patch: Partial<StreetElementObject>, what: string) {
-  let after = { ...el, ...patch } as StreetElementObject;
-  if (after.roadside && after.anchor) {
-    const road = engineInstance.objects.getById(after.anchor.roadId);
-    after = withRunPoints(after, road?.type === 'road' ? road : null);
-  }
+  const after = { ...el, ...patch } as StreetElementObject;
   engineInstance.history.recordUpdate(el, after, `Update ${el.name}: ${what}`, `${el.id}:${what}`);
   engineInstance.objects.update(el.id, after);
 }
@@ -180,11 +155,12 @@ const NumField: React.FC<{ label: string; value: number | null | undefined; onCh
 export const StreetElementInspector: React.FC<{ el: StreetElementObject }> = ({ el }) => {
   const objects = useScenarioObjects(el);
   const road = el.anchor ? objects.find(o => o.id === el.anchor!.roadId) as RoadObject | undefined : undefined;
+  const isLegacyRoadside = el.kind === 'streetlight' || el.kind === 'street_tree';
   const checks = useMemo(() => {
     switch (el.kind) {
       case 'crossing': return crossingChecks(el, objects);
       case 'bus_stop': return busStopChecks(el, objects);
-      case 'streetlight': case 'street_tree': return roadsideChecks(el, objects);
+      case 'streetlight': case 'street_tree': return [];
       case 'roundabout': return roundaboutChecks(el, objects);
       case 'path': return pathChecks(el, objects);
     }
@@ -219,15 +195,10 @@ export const StreetElementInspector: React.FC<{ el: StreetElementObject }> = ({ 
           {el.busStop.placement === 'median_brt' && <NumField label="Outer width (m)" value={el.busStop.stationOuterM} onChange={v => update(el, { busStop: { ...el.busStop!, stationOuterM: v } }, 'outer')} />}
         </div>
       )}
-      {(el.kind === 'streetlight' || el.kind === 'street_tree') && el.roadside && (
-        <div className="grid grid-cols-2 gap-2">
-          <NumField label="Count" value={el.roadside.count} step={1} onChange={v => v && update(el, { roadside: { ...el.roadside!, count: Math.max(1, Math.round(v)) } }, 'count')} testId="sd-roadside-count" />
-          <NumField label="Spacing (m)" value={el.roadside.spacingM} step={1} onChange={v => update(el, { roadside: { ...el.roadside!, spacingM: v } }, 'spacing')} />
-          {el.kind === 'streetlight' && <NumField label="Pole height (m)" value={el.roadside.poleHeightM} step={0.5} onChange={v => update(el, { roadside: { ...el.roadside!, poleHeightM: v } }, 'height')} />}
-          {el.kind === 'street_tree' && <NumField label="Pit (m, square)" value={el.roadside.pitM} onChange={v => update(el, { roadside: { ...el.roadside!, pitM: v } }, 'pit')} />}
-          {el.kind === 'street_tree' && <NumField label="Canopy clearance (m)" value={el.roadside.canopyClearanceM} onChange={v => update(el, { roadside: { ...el.roadside!, canopyClearanceM: v } }, 'canopy')} />}
-          <p className="text-[11px] text-slate-500 col-span-2">{el.roadside.points.length} placed. Placeholder markers only; the 3D models come with the realistic visuals.</p>
-        </div>
+      {isLegacyRoadside && (
+        <p className="rounded-lg border border-slate-700/60 bg-slate-900/60 p-2 text-[11px] text-slate-300" data-testid="sd-legacy-roadside-notice">
+          Saved legacy {el.kind === 'streetlight' ? 'streetlight' : 'street tree'} run{el.roadside?.points?.length ? ` (${el.roadside.points.length} markers)` : ''}. Read-only: placement and editing tools for streetlights and street trees were removed from Build mode. You can still delete this object.
+        </p>
       )}
       {el.kind === 'roundabout' && el.roundabout && (
         <div className="grid grid-cols-2 gap-2">
@@ -260,7 +231,7 @@ export const StreetElementInspector: React.FC<{ el: StreetElementObject }> = ({ 
           {el.path.level === 'ground' && el.path.pathType !== 'footpath' && <NumField label="Buffer (m)" value={el.path.bufferM} onChange={v => update(el, { path: { ...el.path!, bufferM: v } }, 'buffer')} />}
         </div>
       )}
-      <StreetChecksList title="Checks" checks={checks ?? []} />
+      {!isLegacyRoadside && <StreetChecksList title="Checks" checks={checks ?? []} />}
     </section>
   );
 };
@@ -284,8 +255,14 @@ export const BusPriorityPanel: React.FC<{ road: RoadObject }> = ({ road }) => {
   const block = blockXs ?? busPriorityBlockReason(road, draft);
   const apply = (spec: Omit<BusPrioritySpec, 'appliedAt'> | null) => {
     const r = commitBusPriority(engineInstance.objects, engineInstance.history, road, spec);
-    if ('reason' in r) (window as any).showToast?.(r.reason, 'error');
-    else (window as any).showToast?.(spec ? `${spec.kind === 'brt' ? 'BRT' : 'Bus lane'} on ${road.name || 'the road'}: Simulate's network loses one general lane per direction given to buses (Undo reverts it).` : 'Bus lane removed (Undo reverts it).', 'info');
+    if ('reason' in r) {
+      (window as any).showToast?.(r.reason, 'error');
+      return;
+    }
+    void engineInstance.objects.whenSaveSettled(road.id).then((saved) => {
+      if (!saved) return;
+      (window as any).showToast?.(spec ? `${spec.kind === 'brt' ? 'BRT' : 'Bus lane'} on ${road.name || 'the road'}: Simulate's network loses one general lane per direction given to buses (Undo reverts it).` : 'Bus lane removed (Undo reverts it).', 'info');
+    });
   };
   return (
     <section className="space-y-2 rounded-xl border border-white/5 bg-slate-950/20 p-3" data-testid="bus-priority-panel">

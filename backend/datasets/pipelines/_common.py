@@ -98,7 +98,7 @@ def raw_dir(source_id: str, date: str | None = None) -> Path:
 
 def _load_manifest(d: Path) -> dict:
     m = d / "manifest.json"
-    return json.loads(m.read_text()) if m.exists() else {"files": []}
+    return json.loads(m.read_text(encoding="utf-8")) if m.exists() else {"files": []}
 
 
 def write_manifest(d: Path, source: dict, files: list[dict]) -> Path:
@@ -111,7 +111,7 @@ def write_manifest(d: Path, source: dict, files: list[dict]) -> Path:
     man["files"] = sorted(by_name.values(), key=lambda f: f["filename"])
     man["manifest_updated_at"] = now_ist()
     p = d / "manifest.json"
-    p.write_text(json.dumps(man, indent=2))
+    p.write_text(json.dumps(man, indent=2), encoding="utf-8")
     return p
 
 
@@ -181,5 +181,5 @@ def write_processing(out_dir: Path, *, pipeline: str, inputs: list[Path], parame
         "notes": notes,
     }
     p = out_dir / "processing.json"
-    p.write_text(json.dumps(doc, indent=2, default=str))
+    p.write_text(json.dumps(doc, indent=2, default=str), encoding="utf-8")
     return p

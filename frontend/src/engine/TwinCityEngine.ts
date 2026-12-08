@@ -29,6 +29,7 @@ import { TerrainHeightField, cellsFor, type GroundSampler } from './terrain/Terr
 import { setGroundField, getGroundField, scenePoint } from './terrain/groundHeight';
 import { undergroundView } from './underground/UndergroundView';
 import { cesiumIonToken } from '../lib/cesiumToken';
+import { isBrowserOnline } from '../lib/baseMap';
 import { ObjectManager, classifyObjectChange } from './objects/ObjectManager';
 import type { CityObject, RoadObject, ZoneObject, GatewayObject, BuildingObject } from './objects/types';
 import { mapLegend, LEGEND_ORDER } from './rendering/mapLegend';
@@ -47,12 +48,15 @@ import { SimulationMode, type SimulationContext } from './simulation/SimulationM
 import type { TimePeriod } from './objects/demandTypes';
 import { TrafficSignalSource } from './simulation/trafficSignals';
 import { LocalOsmIndex } from './editing/LocalOsmIndex';
+import { syncOsmMetroRefLayer, isOsmMetroRefId } from '../components/explore/osmMetroRefOverlay';
 import { isSampleObject } from './objects/sampleObjects';
 import { isDrivable, boundsOf, type StudyProblem } from './simulation/StudyAreaExplorer';
 import { simulationRoads } from './streetDesign/network';
 import { StreetElementPlaceholders } from './streetDesign/placeholders';
 import { brushSpec, junctionMarkings, BRUSH_LABEL, type JunctionBrush, type MarkingItem, type MarkingsResult } from './streetDesign/junctionTool';
 import { validateEdit } from './simulation/junctionControl';
+import { estimatedJunctionControlLabel } from './simulation/junctionControlLabel';
+import { SYNTHETIC_PARAMS } from './calibration/syntheticDemandDecision';
 import { roadConnections, type RoadConnections } from './simulation/roadConnections';
 import { isUserBuilt } from './objects/builtBy';
 import { STUDY_AREA_ROADS_PREFIX } from './simulation/osmCoverage';
@@ -188,6 +192,8 @@ export class TwinCityEngine {
       (this.signalSource = new TrafficSignalSource(localOsm)),
       () => this.getSimulationContext()
     );
+    // The existing city's roads, so Simulate knows what a proposal builds or removes (scenarioDelta.ts)
+    this.simMode.getBaseRoads = () => simulationRoads(this.objects.getAll(), BASE_SCENARIO_ID);
     // Each baseline and proposal run's frozen inputs are kept with the scenario state it ran on (POST /api/runs)
     this.simMode.runRecorder = async ({ scenarioId, inputs, results }) =>
       (await apiPost<{ id: string }>('/api/runs', { scenarioId, inputs, results }))?.id ?? null;
@@ -259,6 +265,7 @@ export class TwinCityEngine {
       if (this.layers.isVisible('traffic_network_debug')) this.requestTrafficNetwork();
       this.applyLayerOpacities();
       this.applyBaseLayers();
+      void syncOsmMetroRefLayer(this.viewer, this.layers.isVisible('osm_metro_ref'));
       this.syncTrafficNetworkVisualization();
       renderManagerInstance.reconcile(this.getFilteredObjects());
       this.syncZonesAndGatewaysWithCesium();
@@ -463,6 +470,7 @@ export class TwinCityEngine {
 
     this.applyLayerOpacities();
     this.applyBaseLayers();
+    void syncOsmMetroRefLayer(this.viewer, this.layers.isVisible('osm_metro_ref'));
     // The base-layer picker swaps imagery layers; keep them in sync with the Satellite layer
     this.removeImageryListener = viewer.imageryLayers.layerAdded.addEventListener(() => this.applyBaseLayers());
 
@@ -486,6 +494,20 @@ export class TwinCityEngine {
   }
 
   private terrainEnabled = false;
+  private terrainLoading = false;
+  private terrainLoadingListeners = new Set<() => void>();
+
+  public isTerrainLoading = (): boolean => this.terrainLoading;
+  public onTerrainLoadingChange = (cb: () => void): (() => void) => {
+    this.terrainLoadingListeners.add(cb);
+    return () => { this.terrainLoadingListeners.delete(cb); };
+  };
+  private setTerrainLoading(v: boolean) {
+    if (this.terrainLoading !== v) {
+      this.terrainLoading = v;
+      this.terrainLoadingListeners.forEach(cb => cb());
+    }
+  }
 
   /** Wires the Satellite and Terrain base layers to the Cesium viewer. */
   private applyBaseLayers() {
@@ -496,7 +518,8 @@ export class TwinCityEngine {
     if (satellite) {
       for (let i = 0; i < viewer.imageryLayers.length; i++) {
         const layer = viewer.imageryLayers.get(i);
-        if ((layer as unknown as { __uosEnvOverlay?: boolean }).__uosEnvOverlay) continue; // Environment data overlays keep their own state
+        const tagged = layer as unknown as { __uosEnvOverlay?: boolean; __uosTerrainOverlay?: boolean; isBaseLayer?: () => boolean };
+        if (tagged.__uosEnvOverlay || tagged.__uosTerrainOverlay || (typeof tagged.isBaseLayer === 'function' && !tagged.isBaseLayer())) continue;
         layer.show = satellite.visible;
         layer.alpha = satellite.opacity;
       }
@@ -507,9 +530,16 @@ export class TwinCityEngine {
 
     if (!wantTerrain) {
       this.terrainEnabled = false;
+      this.setTerrainLoading(false);
       this.terrainProvider = null;
       viewer.terrainProvider = new EllipsoidTerrainProvider();
       this.setGround(null);
+      return;
+    }
+
+    if (!isBrowserOnline()) {
+      this.layers.setVisibility('terrain', false);
+      (window as any).showToast?.('Offline: 3D satellite terrain is unavailable without an internet connection; city model stays on flat ground.', 'info');
       return;
     }
 
@@ -520,22 +550,25 @@ export class TwinCityEngine {
     }
 
     this.terrainEnabled = true;
+    this.setTerrainLoading(true);
     createWorldTerrainAsync()
       .then(async provider => {
-        if (!this.terrainEnabled || !this.viewer) return;
+        if (!this.terrainEnabled || !this.viewer) { this.setTerrainLoading(false); return; }
         this.terrainProvider = provider;
         // Sample the ground under the model before showing the terrain, so nothing is drawn buried
         const field = new TerrainHeightField();
         await field.addCells(this.modelCells(), this.groundSampler(provider));
-        if (!this.terrainEnabled || !this.viewer) return;
+        if (!this.terrainEnabled || !this.viewer) { this.setTerrainLoading(false); return; }
         this.viewer.terrainProvider = provider;
         this.setGround(field);
+        this.setTerrainLoading(false);
         (window as any).showToast?.(`Terrain on. Roads, buildings and bridges sit on the sampled ground (${field.cellCount} map cell${field.cellCount === 1 ? '' : 's'}).`, 'info');
       })
       .catch(err => {
         // Fallback: without ground heights the model would be buried under the terrain, so stay on the ellipsoid
         console.warn('[TwinCityEngine] Terrain load failed:', err);
         this.terrainEnabled = false;
+        this.setTerrainLoading(false);
         this.terrainProvider = null;
         this.setGround(null);
         if (this.viewer) this.viewer.terrainProvider = new EllipsoidTerrainProvider();
@@ -851,7 +884,10 @@ export class TwinCityEngine {
       // object under it wins (clicking a road inside an area used to select the area instead).
       let picked = pickedObject;
       const topId = defined(pickedObject) ? (pickedObject.id?.id ?? pickedObject.id) : undefined;
-      if (typeof topId === 'string' && this.editing.getSavedAreas().some(a => a.id === topId)) {
+      // The read-only "Existing metro (OSM, reference)" lines run above the roads they follow: a click on one goes to
+      // the city object under it, or clears the selection (review D3)
+      const passThrough = typeof topId === 'string' && (this.editing.getSavedAreas().some(a => a.id === topId) || isOsmMetroRefId(topId));
+      if (passThrough) {
         const under = this.viewer.scene.drillPick(click.position, 8).find((p: any) => {
           const id = p?.id?.id ?? p?.id;
           return typeof id === 'string' && id !== topId && !!this.objects.getById(id.startsWith('junction_edit_') ? id.slice('junction_edit_'.length) : id);
@@ -1223,6 +1259,47 @@ export class TwinCityEngine {
     return j ? this.openImportedJunctionAt(j.centre, fly) : null;
   }
 
+  /** Junctions where a drawn road joins existing roads at its start/end, with the control the simulation will use. */
+  public async junctionsAtRoadEnds(roadId: string): Promise<{ end: 'start' | 'end'; junction: LogicalJunction; controlLabel: string }[]> {
+    const road = this.objects.getById(roadId);
+    if (!road || !isDrivable(road) || road.coordinates.length < 2) return [];
+    const objs = this.buildObjects();
+    const roundabouts = objs.filter(o => o.type === 'street_element' && (o as any).kind === 'roundabout');
+    const out: { end: 'start' | 'end'; junction: LogicalJunction; controlLabel: string }[] = [];
+    const seen = new Set<string>();
+    const endpoints: ['start' | 'end', readonly number[]][] = [
+      ['start', road.coordinates[0]],
+      ['end', road.coordinates[road.coordinates.length - 1]],
+    ];
+    for (const [end, pt] of endpoints) {
+      const hit = junctionAt(objs, pt, await this.signalsNear(pt));
+      if (!hit || seen.has(hit.junction.id)) continue;
+      seen.add(hit.junction.id);
+      const applied = this.getImportedJunctionEdit(hit.junction.id);
+      const hasRoundabout = roundabouts.some(rb => {
+        const c = rb.coordinates as unknown as readonly number[];
+        if (!Array.isArray(c) || c.length < 2 || typeof c[0] !== 'number') return false;
+        const kx = 111320 * Math.cos((hit.junction.centre[1] * Math.PI) / 180);
+        return Math.hypot((c[0] - hit.junction.centre[0]) * kx, (c[1] - hit.junction.centre[1]) * 111320) <= 35;
+      });
+      const controlLabel = applied
+        ? applied.control === 'signal'
+          ? 'Signal (custom)'
+          : applied.control === 'priority'
+            ? 'Priority (custom)'
+            : 'Uncontrolled (custom)'
+        : hasRoundabout
+          ? 'Roundabout'
+          : hit.junction.signalised
+            ? 'Mapped signal'
+            // The rule the area assignment of the active supply model uses (junctionControlLabel.ts, review D2)
+            : estimatedJunctionControlLabel(hit.junction, id => hit.local.roads.get(id), this.simMode.supplyModel,
+              this.simMode.useSyntheticDemand && !!SYNTHETIC_PARAMS.signalWarrant);
+      out.push({ end, junction: hit.junction, controlLabel });
+    }
+    return out;
+  }
+
   public getOpenImportedJunction(): { junction: LogicalJunction; local: LocalJunctions } | null {
     return this.openJunction;
   }
@@ -1281,10 +1358,12 @@ export class TwinCityEngine {
     const spec = brushSpec(hit.junction, this.getImportedJunctionEdit(hit.junction.id), brush);
     const problems = validateEdit(spec);
     if (problems.length) { (window as any).showToast?.(problems.join(' '), 'error'); return false; }
-    applyJunctionEdit(this.objects, this.history, spec, this.scenarios.getActiveScenarioId(), hit.junction.centre);
+    const edited = applyJunctionEdit(this.objects, this.history, spec, this.scenarios.getActiveScenarioId(), hit.junction.centre);
     this.junctionMarkingsById.set(hit.junction.id, junctionMarkings(hit.junction, hit.local.network, hit.local.roads, spec));
     this.emitJunction();
     this.syncZonesAndGatewaysWithCesium();
+    const settled = await this.objects.whenSaveSettled(edited.id);
+    if (!settled) return false;
     (window as any).showToast?.(`${hit.junction.label}: ${BRUSH_LABEL[brush]}. Simulate re-runs the analysis; Ctrl+Z to undo.`, 'info');
     return true;
   }
@@ -1495,8 +1574,8 @@ export class TwinCityEngine {
   }
 
   /** Deletes an object and records it for Undo. Shared by the panel button and the Delete key. */
-  public deleteObjectWithHistory(id: string): boolean {
-    if (!deleteWithHistory(this.objects, this.history, id)) return false;
+  public deleteObjectWithHistory(id: string, opts: { allowBase?: boolean } = {}): boolean {
+    if (!deleteWithHistory(this.objects, this.history, id, opts)) return false;
     this.selection.clearSelection();
     return true;
   }
@@ -2402,6 +2481,12 @@ export class TwinCityEngine {
 }
 
 export const engineInstance = new TwinCityEngine();
+
+// Dev server only: the engine is a stateful singleton bound to one Cesium viewer. A hot update that re-ran this module
+// (an edit to it or to anything it imports) would create a second, empty engine for the panels while the first one's
+// meshes stayed on the map: "Road km 0 / Buildings 0 / Junctions 0" with roads still drawn, and edits going nowhere.
+// Reload the page instead. Production builds have no import.meta.hot.
+if (import.meta.hot) import.meta.hot.accept(() => window.location.reload());
 export default engineInstance;
 
 

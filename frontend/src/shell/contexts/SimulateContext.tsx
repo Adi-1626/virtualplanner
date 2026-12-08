@@ -7,9 +7,11 @@ import { Disclosure } from '../../components/ui/Disclosure';
 import { useSimulationMode } from '../../hooks/useSimulationMode';
 import { useShellStore } from '../useShellStore';
 import { TrafficCountsNotice } from '../../components/data/TrafficCountsNotice';
-import { TRAFFIC_VALIDATION, TRAFFIC_VALIDATION_SUMMARY, RIVER_SCREENLINE_TEXT, COUNTS_ALL, COUNTS_CALIBRATION, COUNTS_HOLDOUT } from '../../components/ui/badges/trafficValidation';
+import {
+  RIVER_SCREENLINE_TEXT, COUNTS_ALL, COUNTS_CALIBRATION, COUNTS_HOLDOUT,
+  officialCountsCheckFor, officialSummaryFor, type OfficialModelId,
+} from '../../components/ui/badges/trafficValidation';
 import { bannerText, projectScoreFor, PROJECT_CHECK, PROJECT_DATA_NOTE } from '../../components/ui/badges/projectValidation';
-import { COUNTS_CHECK } from '../../components/ui/badges/trafficValidation';
 import { projectValidationCheck } from '../../components/ui/badges/projectValidation';
 import { ValidationCheckRow } from '../../components/ui/badges/ValidationBanner';
 import { engineInstance } from '../../engine/TwinCityEngine';
@@ -32,9 +34,12 @@ export const SimulateContext: React.FC<{ demo?: boolean }> = ({ demo: demoProp }
   // carries its own supply parameters, so the p13 tuned set does not apply to it
   const synthetic = sim.demandModel.model === 'synthetic';
   const using = synthetic ? 'default' : sim.supplySet;
+  const activeOfficialModel: OfficialModelId = synthetic ? 'synthetic' : using === 'tuned' ? 'tuned' : 'default';
+  const officialCheck = officialCountsCheckFor(activeOfficialModel);
+  const officialSummary = officialSummaryFor(activeOfficialModel);
   const demandScore = demandProjectScore(synthetic, using);
   const projectScore = demandScore === undefined ? projectScoreFor(using) : demandScore ?? { ...projectScoreFor(using), pass: false };
-  const banner = bannerText(TRAFFIC_VALIDATION.verdict === 'meets_criteria', projectScore, using);
+  const banner = bannerText(officialCheck.outcome === 'passes', projectScore, using);
   const demandLine = syntheticDemandBannerLine(synthetic, using);
   const note = simulateNoteState(demo);
   return (
@@ -48,10 +53,10 @@ export const SimulateContext: React.FC<{ demo?: boolean }> = ({ demo: demoProp }
             <Disclosure summary="About these numbers" data-testid="about-these-numbers">
               <div className="space-y-1 text-text-2">
                 <p>{banner.headline}.</p>
-                <p data-testid="validation-banner-official">Official-count check ({TRAFFIC_VALIDATION.standard}): {TRAFFIC_VALIDATION.verdict === 'fails_validation' ? 'fails' : 'meets the criteria'}: {TRAFFIC_VALIDATION_SUMMARY}.</p>
-                {/* p12: each check as its own labelled row (official counts first; the project check follows the parameters in use) */}
+                <p data-testid="validation-banner-official">{officialSummary}</p>
+                {/* p12: each check as its own labelled row (official counts matched to the active model; project check follows parameters) */}
                 <ul className="space-y-2" data-testid="validation-checks">
-                  {(synthetic ? [COUNTS_CHECK] : [COUNTS_CHECK, projectValidationCheck(using)]).map(c => <ValidationCheckRow key={c.id} c={c} />)}
+                  {(synthetic ? [officialCheck] : [officialCheck, projectValidationCheck(using)]).map(c => <ValidationCheckRow key={c.id} c={c} />)}
                 </ul>
                 {demandLine ? <p data-testid="validation-banner-demand">{demandLine}</p> : <p data-testid="validation-banner-project">{banner.project}</p>}
               </div>
@@ -75,6 +80,22 @@ export const SimulateContext: React.FC<{ demo?: boolean }> = ({ demo: demoProp }
         </label>
         <p className="text-meta text-text-3 mt-1.5">{CITY_MODEL_NOTE}</p>
         {synthetic && sim.demandModel.status === 'loading' && <p className="text-meta text-text-2 mt-1.5" data-testid="synthetic-demand-status">Loading the city-wide model; the area estimate runs until it is ready.</p>}
+        {synthetic && (
+          <label className="flex items-start gap-2 text-label text-text-1 mt-2.5">
+            <input
+              type="checkbox"
+              data-testid="city-rerouting-toggle"
+              checked={sim.cityRerouting}
+              onChange={e => engineInstance.simMode.setCityRerouting(e.target.checked)}
+            />
+            <span className="flex-1">
+              City re-routing (synthetic, experimental)
+              <span className="block text-meta text-text-3">
+                Re-routes the synthetic city OD on the proposal&apos;s roads before cutting the study area. Experimental: not validated as a real-world traffic prediction.
+              </span>
+            </span>
+          </label>
+        )}
         {!demo && PROJECT_CHECK.tunedAvailable && (
           <label className="flex items-start gap-2 text-label text-text-1 mt-2.5">
             <input type="checkbox" data-testid="tuned-supply-toggle" checked={using === 'tuned'} disabled={synthetic} onChange={e => engineInstance.simMode.setTunedSupply(e.target.checked)} />

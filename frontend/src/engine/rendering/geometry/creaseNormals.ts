@@ -19,19 +19,27 @@ export function creaseNormals(positions: ArrayLike<number>, indices: ArrayLike<n
   const vertCount = Math.floor(positions.length / 3);
   // Face normals (unnormalised area-weighted kept separately for smoothing weights)
   const fn = new Float64Array(triCount * 3);
+  const faceLen = new Float64Array(triCount);
   for (let t = 0; t < triCount; t++) {
     const a = indices[t * 3] * 3, b = indices[t * 3 + 1] * 3, c = indices[t * 3 + 2] * 3;
     // Relative to vertex a: ECEF coordinates are ~6.4e6 m, differences keep full precision in doubles
     const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
     const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
-    fn[t * 3] = uy * vz - uz * vy;
-    fn[t * 3 + 1] = uz * vx - ux * vz;
-    fn[t * 3 + 2] = ux * vy - uy * vx;
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz);
+    if (Number.isFinite(len) && len > 1e-10) {
+      fn[t * 3] = nx;
+      fn[t * 3 + 1] = ny;
+      fn[t * 3 + 2] = nz;
+      faceLen[t] = len;
+    }
   }
-  const unit = (t: number): [number, number, number] => {
-    const x = fn[t * 3], y = fn[t * 3 + 1], z = fn[t * 3 + 2];
-    const l = Math.hypot(x, y, z) || 1;
-    return [x / l, y / l, z / l];
+  const unit = (t: number): [number, number, number] | null => {
+    const l = faceLen[t];
+    if (!(l > 1e-10)) return null;
+    return [fn[t * 3] / l, fn[t * 3 + 1] / l, fn[t * 3 + 2] / l];
   };
 
   // Faces incident to each vertex (CSR layout)
@@ -58,6 +66,11 @@ export function creaseNormals(positions: ArrayLike<number>, indices: ArrayLike<n
     for (let k = start; k < end; k++) {
       const t = incident[k];
       const n = unit(t);
+      if (!n) {
+        // Degenerate face: attach to group 0 instead of spawning a [0, 0, 0] group
+        groupOf[k - start] = 0;
+        continue;
+      }
       let g = -1;
       for (let s = 0; s < seeds.length; s++) {
         const d = seeds[s][0] * n[0] + seeds[s][1] * n[1] + seeds[s][2] * n[2];
@@ -72,11 +85,16 @@ export function creaseNormals(positions: ArrayLike<number>, indices: ArrayLike<n
       sums[g][0] += fn[t * 3]; sums[g][1] += fn[t * 3 + 1]; sums[g][2] += fn[t * 3 + 2];
       groupOf[k - start] = g;
     }
+    if (seeds.length === 0) {
+      // Vertex only belongs to degenerate triangles: emit a valid unit fallback normal
+      seeds.push([0, 0, 1]);
+      sums.push([0, 0, 1]);
+    }
     const base = outPos.length / 3;
     for (let g = 0; g < seeds.length; g++) {
       const [x, y, z] = sums[g];
       const l = Math.hypot(x, y, z);
-      const n = l > 0 ? [x / l, y / l, z / l] : seeds[g];
+      const n = Number.isFinite(l) && l > 1e-10 ? [x / l, y / l, z / l] : seeds[g];
       outPos.push(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
       outNrm.push(n[0], n[1], n[2]);
     }

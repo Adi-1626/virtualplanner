@@ -158,7 +158,12 @@ const RunBar: React.FC<{ sim: SimulationModeState }> = ({ sim }) => {
           <Segmented label="Playback speed" options={SPEED_OPTIONS} value={t.speed as (typeof TRAFFIC_SPEEDS)[number]} onChange={s => mode.setTrafficSpeed(s)} />
         </div>
       )}
-      {t.status === 'running' && t.behind && <p className="text-[11px] text-amber-300/90" role="status" data-testid="live-behind">This computer cannot step the traffic at {t.speed}×, so the live view runs slower than that. The figures are not affected; a lower speed plays smoothly.</p>}
+      {(t.status === 'running' || t.status === 'paused') && (
+        <p className="rounded-lg border border-cyan-400/25 bg-cyan-500/5 px-2.5 py-1.5 text-[11px] text-cyan-100/90" data-testid="live-corridor-banner" role="status">
+          Showing vehicles within {formatDistanceM(sim.corridor?.rangeMeters ?? CORRIDOR_RANGE_M)} of {sim.section?.name ?? 'the selected road'} (the simulated corridor); the wider area is assigned, not animated.
+        </p>
+      )}
+      {t.status === 'running' && t.behind && <p className="text-xs text-amber-300/90" role="status" data-testid="live-behind">This computer cannot step the traffic at {t.speed}×, so the live view runs slower than that. The figures are not affected; a lower speed plays smoothly.</p>}
       {t.error && <ErrorNotice message={userErrorText(t.error)} context="simulate" />}
       {a.status === 'running' && <p className="text-xs text-cyan-200 flex items-center gap-1.5" role="status"><Loader2 size={12} className="animate-spin" />Analysing {hourLabel(sim.timeOfDay.hour)}: {Math.round(a.progress * 100)}% ({mode.analysisSeeds.length} runs)</p>}
     </div>

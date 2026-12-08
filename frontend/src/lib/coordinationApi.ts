@@ -7,7 +7,7 @@
  * unknown; `no_conflict_within_available_data` is not proof of no conflict; seeded clearance rules are cited PERMISSION
  * distances, not engineering clearances. No UI here.
  */
-import { API_BASE, apiErrorFromResponse, trackedFetch } from './api';
+import { API_BASE, LONG_REQUEST_TIMEOUT_MS, apiErrorFromResponse, trackedFetch } from './api';
 
 export type Certainty = 'measured' | 'estimated' | 'hypothetical' | 'unknown';
 export type ConflictClass = 'conflict' | 'potential_conflict' | 'vertically_separated' | 'no_conflict_within_available_data' | 'unknown_no_coverage';
@@ -176,9 +176,12 @@ export interface VerificationInput {
   measured_horizontal_m?: number | null; measured_vertical_m?: number | null; note?: string; verified_by: string;
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T> {
   const res = await trackedFetch(`${API_BASE}/api/coordination${path}`, {
-    method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined,
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    ...(timeoutMs ? { timeoutMs } : {}),
   });
   if (!res.ok) throw await apiErrorFromResponse(res, `/api/coordination${path}`);
   return res.json() as Promise<T>;
@@ -210,7 +213,7 @@ export const coordinationApi = {
   stale: (kind: 'run' | 'assessment' | 'coordination_run', id: string) => call<StaleVerdict & { kind: string; id: string }>('GET', `/stale/${kind}/${q(id)}`),
   projectStale: (projectId: string) => call<ProjectStale>('GET', `/projects/${q(projectId)}/stale`),
   /** Every project's counts in one call (alternatives, elements, open conflicts, latest check + stale verdict). */
-  projectsSummary: () => call<{ projects: ProjectSummary[] }>('GET', '/projects-summary').then(r => r.projects),
+  projectsSummary: () => call<{ projects: ProjectSummary[] }>('GET', '/projects-summary', undefined, LONG_REQUEST_TIMEOUT_MS).then(r => r.projects),
   // subsurface
   importSubsurface: (body: ImportInput) => call<SubsurfaceDataset & { meta: Record<string, unknown>; records: SubsurfaceRecord[] }>('POST', '/subsurface/import', body),
   listDatasets: (projectId?: string) => call<SubsurfaceDataset[]>('GET', `/subsurface/datasets${projectId ? `?project_id=${q(projectId)}` : ''}`),

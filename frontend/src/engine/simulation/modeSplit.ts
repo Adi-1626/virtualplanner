@@ -84,6 +84,10 @@ export function timeToPeriod(time?: string): TimePeriod | null {
 }
 
 /** Share of daily trips falling in each period (used when no explicit peak count is given). */
+/**
+ * Multi-hour period shares across the 24-hour day (sum = 1.00).
+ * Used as period totals by DemandMatrixCompiler; hourly planners divide by PERIOD_HOURS[period].
+ */
 export const PERIOD_SHARE: Record<TimePeriod, number> = {
   AM_Peak: 0.35,
   PM_Peak: 0.40,
@@ -91,7 +95,26 @@ export const PERIOD_SHARE: Record<TimePeriod, number> = {
   Night: 0.10,
 };
 
+/** Duration (hours) of each model period (4 + 5 + 5 + 10 = 24 h). */
+export const PERIOD_HOURS: Record<TimePeriod, number> = {
+  AM_Peak: 4,
+  PM_Peak: 5,
+  Midday: 5,
+  Night: 10,
+};
+
+export interface ResolveTripEventsOptions {
+  /**
+   * M-15 opt-in fix (default false): convert multi-hour PERIOD_SHARE totals to per-hour rates
+   * (daily * PERIOD_SHARE[period] / PERIOD_HOURS[period], conserving 24h sum) and use the sourced
+   * CMP 2018 all-mode resident daily trip rate (1.17) when dailyTrips is unset; explicit
+   * amPeakTrips / pmPeakTrips overrides remain per-hour as entered.
+   */
+  hourlyFix?: boolean;
+}
+
 const RESIDENT_DAILY_TRIP_RATE = 2.0;
+const RESIDENT_CMP2018_DAILY_TRIP_RATE = 1.17;
 const EMPLOYEE_DAILY_TRIP_RATE = 1.5;
 
 export interface BuildingTripEvent {
@@ -123,7 +146,11 @@ export function hasTripOverrides(b: BuildingObject): boolean {
  * daily trips, or explicit AM/PM peak counts, set the volumes; the mode split
  * replaces the default.
  */
-export function resolveBuildingTripEvents(b: BuildingObject, defaultSplit: ModeSplit): BuildingTripEvent[] {
+export function resolveBuildingTripEvents(
+  b: BuildingObject,
+  defaultSplit: ModeSplit,
+  options: ResolveTripEventsOptions = {},
+): BuildingTripEvent[] {
   const profile = b.activityProfile;
   const modeSplit = profileModeSplitToFractions(profile?.modeSplit) ?? defaultSplit;
   const residents = Math.max(0, b.residents ?? 0);
@@ -149,14 +176,17 @@ export function resolveBuildingTripEvents(b: BuildingObject, defaultSplit: ModeS
   const residential = residents >= employees;
   const departure = timeToPeriod(profile!.peakDepartureStart) ?? (residential ? 'AM_Peak' : 'PM_Peak');
   const arrival = timeToPeriod(profile!.peakArrivalStart) ?? (residential ? 'PM_Peak' : 'AM_Peak');
+  const hourlyFix = options.hourlyFix === true;
+  const residentDailyRate = hourlyFix ? RESIDENT_CMP2018_DAILY_TRIP_RATE : RESIDENT_DAILY_TRIP_RATE;
   const daily = (gen.dailyTrips ?? 0) > 0
     ? gen.dailyTrips!
-    : residents * RESIDENT_DAILY_TRIP_RATE + employees * EMPLOYEE_DAILY_TRIP_RATE;
+    : residents * residentDailyRate + employees * EMPLOYEE_DAILY_TRIP_RATE;
 
   const tripsIn = (period: TimePeriod): number => {
     if (period === 'AM_Peak' && (gen.amPeakTrips ?? 0) > 0) return gen.amPeakTrips!;
     if (period === 'PM_Peak' && (gen.pmPeakTrips ?? 0) > 0) return gen.pmPeakTrips!;
-    return daily * PERIOD_SHARE[period];
+    const periodTrips = daily * PERIOD_SHARE[period];
+    return hourlyFix ? periodTrips / PERIOD_HOURS[period] : periodTrips;
   };
 
   const out = tripsIn(departure);

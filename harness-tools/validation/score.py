@@ -39,10 +39,10 @@ def score(path, basis='motorised'):
         return {'n': len(sel), 'geh_lt5': sum(x < 5 for x in g), 'geh_lt10': sum(x < 10 for x in g), 'flow_ok': sum(x['flow_ok'] for x in sel), 'mean_geh': st.mean(g), 'median_geh': st.median(g),
                 'bias': sum(x['model'] for x in sel) / sum(x['count'] for x in sel) - 1}
     river = [x for x in out if x['id'] in RIVER]
-    rm, rc = sum(x['model'] if x['id'] != 'cmp08_sambhaji' or basis == 'published' else x['model'] / (1 - TW) for x in river), sum(x['count'] for x in river)
-    # screen line in motor vehicles: Sambhaji's model total (2W included: in reality they cross elsewhere) against its count
+    rm, rc = sum(x['model'] for x in river), sum(x['count'] for x in river)
+    # screen line in motor vehicles: Sambhaji already excludes two-wheelers (1 - TW applied once above), matching its count
     rh = [x for x in river if x['role'] == 'holdout']
-    hm = sum(x['model'] if x['id'] != 'cmp08_sambhaji' or basis == 'published' else x['model'] / (1 - TW) for x in rh); hc = sum(x['count'] for x in rh)
+    hm = sum(x['model'] for x in rh); hc = sum(x['count'] for x in rh)
     return {'sites': out, 'all': agg(out), 'calibration': agg([x for x in out if x['role'] == 'calibration']), 'holdout': agg([x for x in out if x['role'] == 'holdout']),
             'river': {'model': round(rm), 'count': round(rc), 'pct': rm / rc - 1, 'n': len(river)}, 'river_holdout': {'model': round(hm), 'count': round(hc), 'pct': hm / hc - 1, 'n': len(rh)}}
 if __name__ == '__main__':

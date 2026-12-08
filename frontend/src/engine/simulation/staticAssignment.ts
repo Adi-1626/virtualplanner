@@ -110,6 +110,19 @@ export interface AssignLink {
 
 export interface AssignOd { from: number; to: number; veh: number; pcu: number; kinds: Map<VehicleKind, number> }
 
+export type AssignmentTerminationReason = 'converged' | 'wall_clock_cutoff' | 'max_iterations' | 'small_step';
+
+export interface TagConvergenceSummary {
+  /** Final relative gap in percent (relativeGap * 100). TAG M3.1 Table 4 asks for < 0.1%. */
+  gapPct: number;
+  /** True when relativeGap < 0.001 (%GAP < 0.1%). */
+  gapWithinLimit: boolean;
+  /** Trailing iterations satisfying gap stability (< 1% change or < targetGap). */
+  consecutiveStableIterations: number;
+  /** True when consecutiveStableIterations >= 4 (TAG M3.1 Table 4 stability guideline). */
+  stableWithinLimit: boolean;
+}
+
 export interface AssignmentResult {
   nodes: string[];
   nodeCoords: [number, number, number][];
@@ -126,6 +139,13 @@ export interface AssignmentResult {
   gapHistory: number[];
   unroutedVeh: number;
   elapsedMs: number;
+  /** B5 diagnostics: why the Frank-Wolfe loop terminated and the wall-clock limit in effect (no behavioural change). */
+  terminationReason?: AssignmentTerminationReason;
+  maxMs?: number;
+  /** B16 diagnostics: targetGap used, whether elapsedMs exceeded maxMs, and TAG M3.1 Table 4 convergence flags. */
+  targetGap?: number;
+  wallClockExceeded?: boolean;
+  tagConvergence?: TagConvergenceSummary;
   /** Which supply model ran (supplyConfig.ts). */
   supplyModel: SupplyModel;
   /** p14: delay at the unsignalised junction or roundabout each link enters (s/veh, included in timeS). */
@@ -144,8 +164,13 @@ export interface AssignmentOptions {
   junctionEdits?: readonly JunctionEditSpec[];
   maxIterations?: number;
   targetGap?: number;
-  /** Stop after this long (ms) and report the gap reached. */
+  /** Stop after this long (ms) and report the gap reached (unless deterministicTermination is true). */
   maxMs?: number;
+  /**
+   * B16 / M-11 opt-in fix (default false): run to deterministic iteration / targetGap termination
+   * instead of aborting on wall-clock `maxMs` (`wallClockExceeded` is still recorded as telemetry).
+   */
+  deterministicTermination?: boolean;
   /** p13 tuned (estimated) supply parameters; absent = the defaults (DEFAULT_SUPPLY), the pre-p13 behaviour. */
   supply?: Readonly<SupplyParams> | null;
   /** p14: the Indian urban supply model (supplyConfig.ts, docs/urbanos/SUPPLY_P14.md); absent or 'p13' = the model as before. */
@@ -781,8 +806,10 @@ function assignOnce(area: StudyArea, roads: ReadonlyMap<string, DrivableObject>,
   const first = allOrNothing(x, xv);
   first.forEach((pid, oi) => { if (pid >= 0) odPaths[oi].set(pid, 1); });
   const maxIt = o.maxIterations ?? 60, targetGap = o.targetGap ?? 1e-3, maxMs = o.maxMs ?? 20000;
+  let wallClockExceeded = false;
   const gapHistory: number[] = [];
   let it = 0, gap = Infinity;
+  let terminationReason: AssignmentTerminationReason = 'max_iterations';
   for (it = 1; it <= maxIt; it++) {
     if (timedAt.size && retimes < MAX_RETIMES && RETIME_AT.has(it)) retime();
     updateJunctions(x);
@@ -794,7 +821,11 @@ function assignOnce(area: StudyArea, roads: ReadonlyMap<string, DrivableObject>,
     gap = tc > 0 ? (tc - sp) / tc : 0;
     gapHistory.push(gap);
     if (gap < targetGap && timedAt.size && retimes < MAX_RETIMES && !timingSettled && it < maxIt) { retime(); continue; }
-    if (gap < targetGap || Date.now() - t0 > maxMs) break;
+    if (gap < targetGap) { terminationReason = 'converged'; break; }
+    if (Date.now() - t0 > maxMs) {
+      wallClockExceeded = true;
+      if (!o.deterministicTermination) { terminationReason = 'wall_clock_cutoff'; break; }
+    }
     // Line search (bisection on the derivative of the Beckmann objective)
     let lo = 0, hi = 1;
     for (let s = 0; s < 24; s++) {
@@ -804,7 +835,7 @@ function assignOnce(area: StudyArea, roads: ReadonlyMap<string, DrivableObject>,
       if (g > 0) hi = m; else lo = m;
     }
     const lambda = (lo + hi) / 2;
-    if (lambda <= 1e-9) break;
+    if (lambda <= 1e-9) { terminationReason = 'small_step'; break; }
     for (let i = 0; i < L; i++) { x[i] += lambda * (y[i] - x[i]); xv[i] += lambda * (yv[i] - xv[i]); }
     chosen.forEach((pid, oi) => {
       if (pid < 0) return;
@@ -813,14 +844,32 @@ function assignOnce(area: StudyArea, roads: ReadonlyMap<string, DrivableObject>,
       m.set(pid, (m.get(pid) ?? 0) + lambda);
     });
   }
+  // Note (B16 / M-11): `linkCost` inside the bisection line search holds `jCap` at start-of-iteration `x`
+  // (`updateJunctions(x)`) for speed and fixed-point consistency with HCM delay; `tagConvergence` reports
+  // TAG M3.1 Table 4 metrics (%GAP < 0.1%, stability >= 4 iterations) beside `wallClockExceeded`.
   updateJunctions(x);
   setCosts(x);
   if (jDelay) for (let i = 0; i < L; i++) jDelay[i] = junctionDelay(i, x[i]);
   ods.forEach((od, oi) => { if (!reachable[oi]) unroutedVeh += od.veh; });
+  let consecutiveStableIterations = 0;
+  for (let k = gapHistory.length - 1; k >= 0; k--) {
+    const g = gapHistory[k];
+    const prev = k > 0 ? gapHistory[k - 1] : Infinity;
+    const stable = g < targetGap || (Number.isFinite(prev) && prev > 0 && Math.abs(prev - g) / prev < 0.01);
+    if (!stable) break;
+    consecutiveStableIterations++;
+  }
+  const tagConvergence: TagConvergenceSummary = {
+    gapPct: Number.isFinite(gap) ? gap * 100 : Infinity,
+    gapWithinLimit: gap < 0.001,
+    consecutiveStableIterations,
+    stableWithinLimit: consecutiveStableIterations >= 4,
+  };
   return {
     nodes, nodeCoords: net.nodeCoords, links, volPcu: x, volVeh: xv, timeS: lf === 1 ? Float64Array.from(cost) : Float64Array.from(cost, (c, i) => c / perc[i]), ods,
     paths, odPaths: odPaths.map(m => [...m].filter(([, w]) => w > 1e-4).map(([pathId, share]) => ({ pathId, share }))),
     iterations: Math.min(it, maxIt), relativeGap: gap, gapHistory, unroutedVeh, elapsedMs: Date.now() - t0,
+    terminationReason, maxMs, targetGap, wallClockExceeded, tagConvergence,
     supplyModel: p14 ? 'p14' : 'p13', ...(jDelay ? { junctionDelayS: jDelay, junctionCapacityPcu: jCap } : {}), ...(inferred ? { inferredSignalPoints: inferred } : {}),
   };
 }

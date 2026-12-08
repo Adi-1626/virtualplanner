@@ -7,6 +7,7 @@ vi.mock('../TwinCityEngine', () => {
     editing: { onChange: noop, getMode: () => 'draw_utility', setMode: () => {}, roadClass: 'local', buildingUsage: 'residential', utilityType: 'water', buildingFloors: 4, utilityDepthM: 1.5, utilityDepthCertainty: 'hypothetical', utilityDiameterMm: null, zonePopulation: 10000, zoneEmployment: 5000, getIsImporting: () => false },
     history: { onChange: noop, canUndo: () => false, canRedo: () => false, undo: () => {}, redo: () => {} },
     selection: { onChange: noop, getSelection: () => [] },
+    streetDesignObjects: () => [],
   } };
 });
 import { createElement } from 'react';
@@ -20,7 +21,8 @@ describe('design tools', () => {
     const expected: Record<string, string> = { 1: 'select', 2: 'draw_road', 3: 'draw_building', 4: 'draw_junction', 5: 'draw_flyover', 6: 'draw_metro', 7: 'draw_metro_flyover', 8: 'place_station', 9: 'draw_utility' };
     for (const [k, mode] of Object.entries(expected)) expect(toolByHotkey(k)?.mode).toBe(mode);
     expect(TOOLS.map(t => t.mode).sort()).toEqual(['brush_junction_control', 'draw_building', 'draw_flyover', 'draw_gateway', 'draw_junction', 'draw_metro', 'draw_metro_flyover', 'draw_path', 'draw_road', 'draw_underground', 'draw_utility', 'draw_zone', 'import_osm',
-      'place_bus_stop', 'place_crossing', 'place_roadside', 'place_roundabout', 'place_station', 'select']);
+      'place_bus_stop', 'place_crossing', 'place_roundabout', 'place_station', 'select']);
+    expect(TOOLS.some(t => /roadside|Lights \/ trees|streetlights|street trees/i.test(`${t.mode} ${t.label} ${t.shortLabel}`))).toBe(false);
   });
   it('every tool has a category, short label, icon and description, and sits in exactly one listed group', () => {
     const cats = new Set(TOOL_CATEGORIES.map(c => c.id));
@@ -71,6 +73,20 @@ describe('design tools', () => {
     const z = renderToStaticMarkup(createElement(ToolSettings, { mode: 'draw_zone' }));
     expect(z).toContain('data-certainty="hypothetical"');
     expect(renderToStaticMarkup(createElement(ToolSettings, { mode: 'draw_gateway' }))).toContain('440 m');
+    expect(renderToStaticMarkup(createElement(ToolSettings, { mode: 'place_roadside' as never }))).toBe('');
+  });
+  it('legacy streetlight and street_tree elements render read-only in StreetElementInspector without editing controls', async () => {
+    const { StreetElementInspector } = await import('../../components/design/StreetDesignPanels');
+    const legacyTree = {
+      id: 'se_legacy_tree', type: 'street_element', kind: 'street_tree', name: 'Legacy trees', layerId: 'street_elements',
+      scenarioId: 'base', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', coordinates: [[73.8, 18.5, 0]],
+      roadside: { poleHeightM: null, spacingM: 8, count: 3, zone: 'furniture', pitM: 1, canopyClearanceM: 3, points: [[73.8, 18.5, 0], [73.8001, 18.5, 0]] },
+    } as any;
+    const html = renderToStaticMarkup(createElement(StreetElementInspector, { el: legacyTree }));
+    expect(html).toContain('data-testid="sd-legacy-roadside-notice"');
+    expect(html).toContain('Read-only');
+    expect(html).not.toContain('data-testid="sd-roadside-zone"');
+    expect(html).not.toContain('data-testid="sd-roadside-count"');
   });
 });
 

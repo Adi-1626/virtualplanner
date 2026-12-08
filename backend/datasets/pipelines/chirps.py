@@ -105,16 +105,16 @@ def process() -> Path:
     inputs = sorted(raw.glob("chirps_daily_boxavg_*.json"))
     series: list[tuple[str, float]] = []
     for p in inputs:
-        series += parse_series(json.loads(p.read_text()))
+        series += parse_series(json.loads(p.read_text(encoding="utf-8")))
     series = sorted(dict(series).items())
     fcsv = out / "chirps_daily_mm_boxavg.csv"
-    with open(fcsv, "w", newline="") as f:
+    with open(fcsv, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
         w.writerow(["date", "rain_mm_box_average"])
         w.writerows(series)
     agg = aggregate(series)
     fj = out / "chirps_summary.json"
-    fj.write_text(json.dumps(agg, indent=2))
+    fj.write_text(json.dumps(agg, indent=2), encoding="utf-8")
     ann = list(agg["annual_total_mm"].values())
     first = dt.date.fromisoformat(series[0][0]) if series else None
     last = dt.date.fromisoformat(series[-1][0]) if series else None

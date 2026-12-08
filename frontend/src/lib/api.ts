@@ -79,7 +79,9 @@ export class ApiError extends Error {
 export async function apiErrorFromResponse(res: Response, endpoint: string, context?: ErrorContext): Promise<ApiError> {
   const body = await res.text().catch(() => '');
   const err = new ApiError(res.status, endpoint, body, res.headers.get('X-Request-ID'), context);
-  console.warn(`[API ${res.status}] ${endpoint} code=${err.code ?? '-'} request_id=${err.requestId ?? '-'}: ${err.serverDetail}`);
+  const expectedMissing = res.status === 404 || (res.status === 416 && err.code === 'AREA_NOT_COVERED');
+  const log = expectedMissing ? console.debug : console.warn;
+  log(`[API ${res.status}] ${endpoint} code=${err.code ?? '-'} request_id=${err.requestId ?? '-'}: ${err.serverDetail}`);
   return err;
 }
 
@@ -162,8 +164,56 @@ export function networkFailureMessage(): string {
   return friendlyText(describeFailure({ kind: 'unreachable' }));
 }
 
+/** Default per-request timeout so hung backend calls never leave panels stuck loading. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 25_000;
+/** Extended timeout for heavier bulk/report/coordination endpoints. */
+export const LONG_REQUEST_TIMEOUT_MS = 60_000;
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export type TrackedFetchInit = RequestInit & { timeoutMs?: number };
+
+export class RequestTimeoutError extends Error {
+  constructor() {
+    super(friendlyText(describeFailure({ kind: 'timeout' })));
+    this.name = 'TimeoutError';
+  }
+}
+
 /** A cancelled or timed-out request is not the server being down. */
 const isAbortOrTimeout = (e: unknown) => ['AbortError', 'TimeoutError'].includes((e as Error)?.name);
+
+function withTimeoutSignal(external?: AbortSignal | null, timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController();
+  let didTimeout = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) {
+      controller.abort();
+    } else {
+      external.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+
+  const cleanup = () => {
+    if (timer !== null) { clearTimeout(timer); timer = null; }
+    if (external) external.removeEventListener('abort', onExternalAbort);
+  };
+
+  return { signal: controller.signal, timedOut: () => didTimeout, cleanup };
+}
 
 /** The browser's own network-failure messages (fetch threw before any HTTP response). */
 export const isNetworkFailure = (e: unknown) =>
@@ -174,15 +224,20 @@ export const isNetworkFailure = (e: unknown) =>
  * the header "Offline" and throws SERVER_UNREACHABLE; any HTTP response (even an error status) proves the server is
  * reachable and clears "Offline". Before this, Underground calls failed with "Failed to fetch" while the header said Online.
  */
-export async function trackedFetch(url: string, init?: RequestInit): Promise<Response> {
+export async function trackedFetch(url: string, init?: TrackedFetchInit): Promise<Response> {
+  const { timeoutMs, signal: externalSignal, ...fetchInit } = init ?? {};
+  const { signal, timedOut, cleanup } = withTimeoutSignal(externalSignal, timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(url, init);
+    res = await fetch(url, { ...fetchInit, signal });
   } catch (e) {
+    cleanup();
+    if (timedOut()) throw new RequestTimeoutError();
     if (isAbortOrTimeout(e)) throw e;
     connectionState.set('offline');
     throw new Error(networkFailureMessage());
   }
+  cleanup();
   if (connectionState.isCurrentlyOffline) connectionState.set('online');
   return res;
 }
@@ -194,16 +249,19 @@ export async function trackedFetch(url: string, init?: RequestInit): Promise<Res
 /**
  * Core fetch wrapper.
  * - Resolves path relative to API_BASE
+ * - Applies per-request timeout & optional AbortSignal cancellation
  * - Checks `res.ok` and throws `ApiError` on non-2xx
  * - Updates `connectionState` so the rest of the UI can react
  */
 async function request<T = void>(
   path: string,
-  init: RequestInit = {},
+  init: TrackedFetchInit = {},
 ): Promise<T> {
   const url = `${API_BASE}${path}`;
+  const { timeoutMs, signal: externalSignal, ...fetchInit } = init;
+  const { signal, timedOut, cleanup } = withTimeoutSignal(externalSignal, timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
 
-  const isWrite = (init.method ?? 'GET') !== 'GET';
+  const isWrite = (fetchInit.method ?? 'GET') !== 'GET';
 
   // "Saving…" counts writes only, and every way a write ends clears it: before p11 a slow read in flight (an area's roads,
   // a dataset) kept the header on "Saving…" after the save itself had finished, and an aborted write never cleared it.
@@ -213,15 +271,21 @@ async function request<T = void>(
   let res: Response;
   try {
     res = await fetch(url, {
-      ...init,
+      ...fetchInit,
+      signal,
       headers: {
         'Content-Type': 'application/json',
-        ...init.headers,
+        ...fetchInit.headers,
       },
     });
   } catch (networkErr) {
-    // fetch itself threw — network unreachable, DNS failure, etc.
+    // fetch itself threw — timeout, cancellation, or network unreachable
+    cleanup();
     writeDone();
+    if (timedOut()) {
+      if (activeWrites === 0 && connectionState.current === 'saving') connectionState.set('online');
+      throw new RequestTimeoutError();
+    }
     if (isAbortOrTimeout(networkErr)) {
       if (activeWrites === 0 && connectionState.current === 'saving') connectionState.set('online');
       throw networkErr;
@@ -232,6 +296,7 @@ async function request<T = void>(
     throw new Error(networkFailureMessage());
   }
 
+  cleanup();
   writeDone();
   // Any HTTP response (even an error status) proves the server is reachable, so a previous "offline" state is cleared
   // here; "Saving…" stays only while another write is still in flight. HTTP errors reach the caller as ApiError.
@@ -253,35 +318,40 @@ async function request<T = void>(
 // ──────────────────────────────────────────────────────────────────────────────
 
 /** GET /api/<path> */
-export function apiGet<T>(path: string): Promise<T> {
-  return request<T>(path, { method: 'GET' });
+export function apiGet<T>(path: string, options?: RequestOptions): Promise<T> {
+  return request<T>(path, { method: 'GET', ...options });
 }
 
 /** POST /api/<path> with JSON body */
-export function apiPost<T = void>(path: string, body: unknown): Promise<T> {
+export function apiPost<T = void>(path: string, body: unknown, options?: RequestOptions): Promise<T> {
   return request<T>(path, {
     method: 'POST',
     body: JSON.stringify(body),
+    ...options,
   });
 }
 
 /** DELETE /api/<path> */
-export function apiDelete(path: string): Promise<void> {
-  return request<void>(path, { method: 'DELETE' });
+export function apiDelete(path: string, options?: RequestOptions): Promise<void> {
+  return request<void>(path, { method: 'DELETE', ...options });
 }
 
 /** POST /api/<path>/batch (array body) */
-export function apiPostBatch<T = void>(path: string, items: unknown[]): Promise<T> {
+export function apiPostBatch<T = void>(path: string, items: unknown[], options?: RequestOptions): Promise<T> {
   return request<T>(path, {
     method: 'POST',
     body: JSON.stringify(items),
+    ...options,
   });
 }
 
 /** POST /api/<path>/batch/delete (array of IDs) */
-export function apiDeleteBatch(path: string, ids: string[]): Promise<void> {
-  return request<void>(`${path}/batch/delete`, {
+export function apiDeleteBatch(path: string, ids: string[], options?: RequestOptions & { allowBase?: boolean }): Promise<void> {
+  const { allowBase, ...reqOptions } = options ?? {};
+  const query = allowBase ? '?allow_base=true' : '';
+  return request<void>(`${path}/batch/delete${query}`, {
     method: 'POST',
     body: JSON.stringify({ ids }),
+    ...reqOptions,
   });
 }

@@ -107,7 +107,11 @@ def build(src: Path, out: Path) -> dict:
     if unchanged:  # idempotent re-run: keep the existing file (same inode) so live read-only connections stay valid
         tmp.unlink()
     else:
-        os.replace(tmp, out)
+        try:
+            from envdata import trees as _trees
+            _trees.replace_file(tmp, out)
+        except ImportError:
+            os.replace(tmp, out)
     return {"output_unchanged_from_previous_run": unchanged,
             "rows_indexed": rows, "rows_skipped_bad_id_or_coords": bad, "duplicate_ids_skipped": dup,
             "species_distinct": len(species), "grid_cells_per_level": {str(s): len(g) for s, g in zip(GRID_LEVELS, grids)}}

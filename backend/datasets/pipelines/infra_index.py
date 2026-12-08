@@ -354,12 +354,16 @@ def run(version: str = "v1", only: list[str] | None = None, skip_buildings: bool
     con.commit()
     con.execute("VACUUM") if os.environ.get("INFRA_INDEX_VACUUM") else None
     con.close()
-    os.replace(tmp, db_path)
+    try:
+        from .. import infra_store as _infra_store
+        _infra_store.replace_file(tmp, db_path)
+    except ImportError:
+        os.replace(tmp, db_path)
     prev = {}
     pp = out_dir / "processing.json"
     if only and pp.exists():
         try:
-            prev = json.loads(pp.read_text())
+            prev = json.loads(pp.read_text(encoding="utf-8"))
         except ValueError:
             prev = {}
     layers_report = {**(prev.get("validation", {}).get("layers", {})), **report["layers"]}
@@ -379,7 +383,7 @@ def run(version: str = "v1", only: list[str] | None = None, skip_buildings: bool
         "validation": {"layers": layers_report, "missing_inputs": report["missing"]},
         "notes": "Index only: no value is added except the sewer depths computed from published design levels (flagged unverified).",
     }
-    pp.write_text(json.dumps(doc, indent=1, ensure_ascii=False))
+    pp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     return db_path
 
 

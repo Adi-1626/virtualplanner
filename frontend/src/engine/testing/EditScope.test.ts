@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import type { RoadObject } from '../objects/types';
@@ -63,9 +63,13 @@ function analyse(roads: DrivableObject[]) {
 let om: ObjectManager, history: HistoryManager;
 beforeEach(() => {
   om = new ObjectManager();
+  for (const k of ['syncPost', 'syncPostMultiple', 'syncDelete', 'syncDeleteMultiple', 'syncChanges'] as const) {
+    vi.spyOn(om as any, k).mockResolvedValue(undefined);
+  }
   om.addMultiple(structuredClone(fx.roads), true);
   history = new HistoryManager(om);
 });
+afterEach(() => vi.restoreAllMocks());
 const roadsNow = () => om.getAll().filter(o => o.type === 'road') as RoadObject[];
 
 /** A lane edit as the Build properties panel makes it, with the chosen scope. */
