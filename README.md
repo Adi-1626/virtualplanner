@@ -2,8 +2,6 @@
 
 A map-first city planning, infrastructure and digital-twin workspace for Pune. It has seven workspaces: Explore, Design, Underground, Environment, Simulate, Projects and Reports.
 
-> **Important note:** The traffic model **fails validation** (UK TAG M3.1; see `docs/ENGINEERING_VALIDATION.md`). The app shows this warning on traffic outputs—treat numbers as estimates for comparing options, not forecasts.
-
 ---
 
 ## Quick Setup (Windows)
