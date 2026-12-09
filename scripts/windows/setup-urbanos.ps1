@@ -1,7 +1,7 @@
 # UrbanOS first-time setup (Windows). Double-click "Setup UrbanOS.bat" in the repository root.
 #
 # What it does, in order (safe to run again at any time; nothing you made is overwritten):
-#   1. checks Node.js 22 and Python 3.12/3.13
+#   1. checks Node.js 22 and Python 3.12 or newer
 #   2. creates backend\.venv and installs backend\requirements-dev.txt
 #   3. installs the frontend packages from package-lock.json (npm ci)
 #   4. signs you in to the shared Google Drive folder (your own Google account, read-only)
@@ -62,6 +62,13 @@ function Get-NativeOutput([string]$exe, [string[]]$argv) {
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { $out = & $exe @argv 2>$null; if ($LASTEXITCODE -ne 0) { return $null }; return ($out | Out-String).Trim() } catch { return $null } finally { $ErrorActionPreference = $old }
 }
+function Test-SupportedPythonVersion([string]$ver) {
+    if ($ver -match '^(\d+)\.(\d+)(?:\.|$)') {
+        $maj = [int]$matches[1]; $min = [int]$matches[2]
+        return ($maj -gt 3) -or ($maj -eq 3 -and $min -ge 12)
+    }
+    return $false
+}
 
 Write-Host "UrbanOS setup" -ForegroundColor Cyan
 Write-Host "  repository: $Root"
@@ -81,20 +88,46 @@ if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Fail 'npm is not on 
 $pyExe = $null; $pyArgs = @(); $pyVer = $null
 if (Get-Command py -ErrorAction SilentlyContinue) {
     $list = Get-NativeOutput 'py' @('-0p')   # lists installed versions; never fails on a missing one
-    foreach ($want in '3.12', '3.13') {
-        if ($list -and ($list -match "-V:$([regex]::Escape($want))\b|-$([regex]::Escape($want))(-64)?\b")) {
-            $v = Get-NativeOutput 'py' @("-$want", '-c', 'import sys; print(sys.version.split()[0])')
-            if ($v) { $pyExe = 'py'; $pyArgs = @("-$want"); $pyVer = $v; break }
+    $candidates = @()
+    if ($list) {
+        foreach ($line in ($list -split "`r?`n")) {
+            if ($line -match '^\s*(-(V:(?:[^/\s]+/)?)?((\d+)\.(\d+)(?:-[^\s]+)?))\b') {
+                $tag = $matches[1]; $maj = [int]$matches[4]; $min = [int]$matches[5]
+                if (($maj -gt 3) -or ($maj -eq 3 -and $min -ge 12)) {
+                    $shortTag = "-$($matches[4]).$($matches[5])"
+                    $archRank = if ($tag -match '-32$') { 1 } else { 0 }
+                    $candidates += [pscustomobject]@{
+                        SortKey   = ($maj * 1000 + $min) * 10 + $archRank
+                        ArgsToTry = @($shortTag, $tag) | Select-Object -Unique
+                    }
+                }
+            }
+        }
+    }
+    foreach ($c in ($candidates | Sort-Object SortKey)) {
+        foreach ($arg in $c.ArgsToTry) {
+            $v = Get-NativeOutput 'py' @($arg, '-c', 'import sys; print(sys.version.split()[0])')
+            if (Test-SupportedPythonVersion $v) { $pyExe = 'py'; $pyArgs = @($arg); $pyVer = $v; break }
+        }
+        if ($pyExe) { break }
+    }
+    if (-not $pyExe) {
+        $v = Get-NativeOutput 'py' @('-c', 'import sys; print(sys.version.split()[0])')
+        if (Test-SupportedPythonVersion $v) { $pyExe = 'py'; $pyVer = $v }
+    }
+}
+if (-not $pyExe) {
+    foreach ($cmd in 'python', 'python3') {
+        if (Get-Command $cmd -ErrorAction SilentlyContinue) {
+            $v = Get-NativeOutput $cmd @('-c', 'import sys; print(sys.version.split()[0])')
+            if (Test-SupportedPythonVersion $v) { $pyExe = $cmd; $pyVer = $v; break }
+            elseif ($v) { Write-Host "      '$cmd' on PATH is $v (UrbanOS requires Python 3.12 or newer)." -ForegroundColor Yellow }
         }
     }
 }
-if (-not $pyExe -and (Get-Command python -ErrorAction SilentlyContinue)) {
-    $v = Get-NativeOutput 'python' @('-c', 'import sys; print(sys.version.split()[0])')
-    if ($v -match '^3\.(12|13)\.') { $pyExe = 'python'; $pyVer = $v }
-    elseif ($v) { Write-Host "      'python' on PATH is $v (UrbanOS needs 3.12 or 3.13)." -ForegroundColor Yellow }
-}
-if (-not $pyExe) { Fail 'Python 3.12 or 3.13 was not found.' 'Install Python 3.12 from https://www.python.org/downloads/ (tick "Add python.exe to PATH" and keep the "py launcher"), then run this setup again.' }
-Ok "Python $pyVer ($pyExe $($pyArgs -join ' '))"
+if (-not $pyExe) { Fail 'Python 3.12 or newer was not found.' 'Install Python 3.12 or newer from https://www.python.org/downloads/ (tick "Add python.exe to PATH" and keep the "py launcher"), then run this setup again.' }
+$pyLabel = if ($pyArgs.Count) { "$pyExe $($pyArgs -join ' ')" } else { $pyExe }
+Ok "Python $pyVer ($pyLabel)"
 
 $backendDir = Join-Path $Root 'backend'
 $venvDir = Join-Path $backendDir '.venv'
@@ -108,8 +141,8 @@ if (-not $SkipInstall) {
     if ($RecreateVenv -and (Test-Path $venvDir)) { Write-Host '      removing the old backend\.venv ...'; Remove-Item $venvDir -Recurse -Force }
     if (Test-Path $venvPy) {
         $vv = Get-NativeOutput $venvPy @('-c', 'import sys; print(sys.version.split()[0])')
-        if ($vv -notmatch '^3\.(12|13)\.') {
-            Fail "backend\.venv exists but does not work with Python 3.12/3.13 (found '$vv')." 'Run: Setup UrbanOS.bat -RecreateVenv'
+        if (-not (Test-SupportedPythonVersion $vv)) {
+            Fail "backend\.venv exists but uses an unsupported Python version (found '$vv'; requires Python 3.12 or newer)." 'Run: Setup UrbanOS.bat -RecreateVenv'
         }
     } else {
         Write-Host '      creating backend\.venv ...'

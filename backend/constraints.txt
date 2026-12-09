@@ -1,5 +1,5 @@
-# Exact tested package constraints for reproducible Python 3.12 / 3.13 backend installs.
-# Verified on Python 3.12.3 (Linux/WSL) and Python 3.13.3 (Windows).
+# Exact tested package constraints for Python 3.12+ backend installs.
+# Baseline verified on Python 3.12.3 (Linux/WSL) and Python 3.13.3 (Windows).
 GeoAlchemy2==0.21.0
 Pygments==2.21.0
 SQLAlchemy==2.1.10

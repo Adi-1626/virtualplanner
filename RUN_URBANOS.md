@@ -14,7 +14,7 @@ Data registry, versions and the provisioning tool: `data-registry/` and `scripts
 ## 1. Prerequisites
 
 - **Node.js 22.x** (`.nvmrc` = `22`; e.g., `nvm use 22` or Node 22 LTS Windows installer)
-- **Python 3.12.x or 3.13.x** (Windows `py` launcher or `python` on `PATH`; CI uses 3.12)
+- **Python 3.12 or newer** (3.12, 3.13, 3.14+; Windows `py` launcher or `python` on `PATH`; CI uses 3.12)
 - **A Google account** with access to the shared **UrbanOS-Data** Drive folder, and your own **Cesium ion token** (https://ion.cesium.com/tokens)
 - **Shell (Windows):** Use **Windows PowerShell** or **Command Prompt** (never run `npm ci` or `npm install` from WSL against a Windows checkout — it replaces win32 native bindings).
 
@@ -28,7 +28,7 @@ From the repository root:
 
 Double-click **`Setup UrbanOS.bat`** (or run `powershell -File scripts\windows\setup-urbanos.ps1`). This will:
 
-1. Check Node.js 22 and Python 3.12/3.13 (via `py -0p`, without failing on a missing version).
+1. Check Node.js 22 and Python 3.12+ (via `py -0p`, without failing on a missing version).
 2. Create `backend\.venv` and install `backend\requirements-dev.txt` (includes `requirements.txt` + `pytest` + `httpx`).
 3. Run `npm ci` in `frontend\` from the committed `package-lock.json` (skipped when `node_modules` already matches the lock file).
 4. Sign you in to Google Drive with **your own** account, read-only (pinned, SHA-256-checked rclone; token stored in `%LOCALAPPDATA%\UrbanOS\auth`, never in the repo).
@@ -47,7 +47,7 @@ Copy-Item .env.example .env
 Copy-Item frontend\.env.example frontend\.env
 
 cd backend
-py -3.12 -m venv .venv
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install --upgrade pip
 pip install -r requirements-dev.txt

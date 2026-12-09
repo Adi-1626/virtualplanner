@@ -25,7 +25,7 @@ There is no shared server and no shared live database. Everyone starts from the 
 |---|---|---|
 | **Git for Windows** | https://git-scm.com/download/win | default options are fine |
 | **Node.js 22 LTS** | https://nodejs.org | choose the "LTS" button |
-| **Python 3.12** (3.13 also works) | https://www.python.org/downloads/ | in the installer, tick **"Add python.exe to PATH"** and keep **"py launcher"** ticked |
+| **Python 3.12 or newer** (3.12, 3.13, 3.14, ...) | https://www.python.org/downloads/ | in the installer, tick **"Add python.exe to PATH"** and keep **"py launcher"** ticked |
 
 Also make sure you have:
 - **A Google account that the maintainer has added to the UrbanOS-Data folder.** Send the maintainer the Gmail address you want to use. You need Viewer access only.
@@ -161,7 +161,7 @@ Run `Update UrbanOS Data.bat` again to return to the current release.
 |---|---|---|
 | `UrbanOS is not set up on this PC` (Start) | no configuration yet | run `Setup UrbanOS.bat` |
 | `The data installation is incomplete … NOT started` (Start) | a dataset file is missing or damaged | `Update UrbanOS Data.bat -Repair` |
-| `Python 3.12 or 3.13 was not found` | Python missing, or not on PATH | install Python 3.12 (Part A1), tick "Add to PATH", run setup again |
+| `Python 3.12 or newer was not found` | Python missing, older than 3.12, or not on PATH | install Python 3.12 or newer (Part A1), tick "Add to PATH", run setup again |
 | `Your Google account cannot read the UrbanOS data folder` / `not in the shared Drive folder` | the folder is not shared with the account you signed in with | send the maintainer your Gmail address; signed in with the wrong account? run `Setup UrbanOS.bat -ReAuth` |
 | `Your Google Drive sign-in has expired` | the token was revoked or expired | `Setup UrbanOS.bat -ReAuth` |
 | `The Google Drive folder ID is not set` | the maintainer has not finished publishing | tell the maintainer (Part F2) |
