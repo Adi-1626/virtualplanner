@@ -53,9 +53,15 @@ A folder short path such as `C:\dev\urbanos` is best. Avoid OneDrive folders: th
 
 In the folder that opened, double-click **`Setup UrbanOS.bat`**.
 
-A blue-and-white window shows seven steps. You only have to act at two of them:
+At the start of setup, choose how to provide the datasets:
+- **`[1]` Automatically download from Google Drive (default)** — opens a browser tab at Step 4 to sign in read-only with the Google account that has Viewer access to **UrbanOS-Data**.
+- **`[2]` Select an already downloaded data folder using a folder picker** — if you downloaded the `2026.12.0` (or `UrbanOS-Data`) folder in your browser or copied it from a USB drive, select that folder in the Windows folder picker (all SHA-256 checks, extraction, and local DB setup still run automatically).
 
-1. **Step 4: Google sign-in.** A browser tab opens. Choose the Google account the folder was shared with and press **Allow**. UrbanOS asks for **read-only** access to your Drive. The sign-in is stored only on your PC (`%LOCALAPPDATA%\UrbanOS\auth\`), never in the repository.
+If Google Drive sign-in fails at Step 4 (for example, `Error 403: rate_limit_exceeded` on rclone's shared client), setup will **not** terminate — choose the local folder picker, configure a dedicated UrbanOS Google OAuth client, or retry right from the menu.
+
+You only have to act at two points (or one, if using a local folder):
+
+1. **Step 4: Google sign-in (if Option 1 was chosen).** A browser tab opens. Choose the Google account the folder was shared with and press **Allow**. UrbanOS asks for **read-only** access to your Drive. The sign-in is stored only on your PC (`%LOCALAPPDATA%\UrbanOS\auth\`), never in the repository.
 2. **Step 6: Cesium ion token** (this gives the app satellite imagery and 3D terrain):
    1. Go to https://ion.cesium.com/tokens and create a free account.
    2. Copy your **Default** token. It is a long text starting with `eyJ`.
@@ -162,6 +168,7 @@ Run `Update UrbanOS Data.bat` again to return to the current release.
 | `UrbanOS is not set up on this PC` (Start) | no configuration yet | run `Setup UrbanOS.bat` |
 | `The data installation is incomplete … NOT started` (Start) | a dataset file is missing or damaged | `Update UrbanOS Data.bat -Repair` |
 | `Python 3.12 or newer was not found` | Python missing, older than 3.12, or not on PATH | install Python 3.12 or newer (Part A1), tick "Add to PATH", run setup again |
+| `Google OAuth Error 403: rate_limit_exceeded` | rclone's shared OAuth client hit Google's limit | choose the local folder picker in the fallback menu (download the release folder in your browser), OR configure a dedicated UrbanOS Google OAuth client (Part F1b) |
 | `Your Google account cannot read the UrbanOS data folder` / `not in the shared Drive folder` | the folder is not shared with the account you signed in with | send the maintainer your Gmail address; signed in with the wrong account? run `Setup UrbanOS.bat -ReAuth` |
 | `Your Google Drive sign-in has expired` | the token was revoked or expired | `Setup UrbanOS.bat -ReAuth` |
 | `The Google Drive folder ID is not set` | the maintainer has not finished publishing | tell the maintainer (Part F2) |
@@ -184,6 +191,21 @@ Only the maintainer does this. Approved releases are **immutable**: never replac
 1. In https://drive.google.com create the folder **`UrbanOS-Data`** with the subfolder **`releases`**.
 2. **Share → add each teammate's Google address as Viewer.** Keep **General access: Restricted**. **Never** use "Anyone with the link": the release contains layers with non-commercial or unknown licences (see `docs/urbanos/DATA_SOURCES_AND_LICENSES.md`).
 3. Copy the folder ID from the address bar (`https://drive.google.com/drive/folders/<ID>`). Put it in `data-registry/registry.json` → `sources.gdrive.folder_id` and merge that change. The ID is not a secret: only people on the sharing list can read the folder. (Configured for `UrbanOS-Data`: `1hV1xMWAWEKZcs7PrAur-ZAgqTWAm7ZJ7`.)
+
+### F1b. Dedicated UrbanOS Google OAuth client (avoids `Error 403: rate_limit_exceeded`)
+
+By default, rclone uses its shared public OAuth client ID, which Google occasionally rate-limits (`Error 403: rate_limit_exceeded`). To use a dedicated UrbanOS Google OAuth client (never committed to Git):
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/) and create/select a project (e.g. `UrbanOS-Data`).
+2. **APIs & Services → Library →** search **Google Drive API → Enable**.
+3. **Google Auth Platform / OAuth consent screen →** choose **External**, enter an App name (e.g. `UrbanOS Data Setup`), add scope `https://www.googleapis.com/auth/drive.readonly`, and under **Test users** add each teammate's Gmail address.
+4. **APIs & Services → Credentials → + Create Credentials → OAuth client ID → Application type: Desktop app** → **Create** → **Download JSON** (`client_secret_*.json`).
+5. On each teammate's PC (share the JSON or Client ID/Secret privately — **never** commit it to GitHub):
+   - Either select option `[3]` during `Setup UrbanOS.bat` fallback / run `Setup UrbanOS.bat -SetupOAuth`, OR run:
+     ```powershell
+     backend\.venv\Scripts\python scripts\data\urbanos_data.py set-oauth --json "C:\path\to\client_secret_....json"
+     ```
+   Credentials are stored only in `%LOCALAPPDATA%\UrbanOS\auth\gdrive-oauth.json` (or `URBANOS_GDRIVE_CLIENT_ID` / `URBANOS_GDRIVE_CLIENT_SECRET` env vars), completely outside Git.
 
 ### F2. Built release `2026.12.0` (uploaded, verified, and approved)
 

@@ -37,6 +37,10 @@ frontend/public/Cesium/
 # ─── Environment / Secrets ────────────────────────────────────────────────────
 .env
 .env.*
+# Google OAuth client secrets & rclone configs (never commit credentials/tokens)
+client_secret*.json
+gdrive-oauth.json
+rclone*.conf
 # Example template is safe to commit — un-ignore it:
 !.env.example
 !frontend/.env.example

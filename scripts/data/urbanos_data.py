@@ -38,6 +38,7 @@ Commands (run ``python scripts/data/urbanos_data.py <command> -h`` for options):
 from __future__ import annotations
 
 import argparse
+import configparser
 import contextlib
 import datetime as _dt
 import getpass
@@ -288,6 +289,7 @@ class Home:
         self.cache = self.root / "cache"
         self.logs = self.root / "logs"
         self.auth = self.root / "auth"
+        self.oauth_file = self.auth / "gdrive-oauth.json"
         self.tools = self.root / "tools"
         self.config_file = self.root / "config.json"
 
@@ -325,15 +327,24 @@ class Home:
 
 # ----------------------------------------------------------------------------------------------- sources
 class FolderSource:
-    """A local or mounted folder with the Drive layout <root>/<version>/<archive> (Google Drive for desktop,
-    a USB disk, or the maintainer's release staging folder)."""
+    """A local or mounted folder containing either:
+    - <root>/<version>/<archive> (releases folder, Google Drive for desktop, or USB disk),
+    - <root>/releases/<version>/<archive> (downloaded UrbanOS-Data root folder), or
+    - <root>/<archive> (single extracted release folder such as 2026.12.0/)."""
 
     def __init__(self, root: Path):
         self.root = Path(root)
         self.label = f"folder {self.root}"
 
     def _path(self, rel: str) -> Path:
-        return self.root / rel
+        rel_path = Path(rel)
+        cands = [self.root / rel, self.root / "releases" / rel]
+        if len(rel_path.parts) > 1:
+            cands.append(self.root / rel_path.name)
+        for p in cands:
+            if p.is_file():
+                return p
+        return cands[0]
 
     def size(self, rel: str) -> int:
         p = self._path(rel)
@@ -342,7 +353,7 @@ class FolderSource:
                               "Check the path given with --source folder:<path>.")
         if not p.is_file():
             raise SourceError("missing", f"{rel} is not in {self.root}.",
-                              "The release has not been copied there yet, or the version is wrong.")
+                              "Check that you selected the downloaded release folder (e.g. containing 2026.12.0 or urbanos-data-*.zip), or switch to Google Drive (-Source gdrive).")
         return p.stat().st_size
 
     @contextlib.contextmanager
@@ -360,9 +371,12 @@ def classify_rclone_error(stderr: str) -> tuple[str, str, str]:
     if "didn't find section in config file" in s or "config file \"" in s and "not found" in s:
         return ("auth", "You are not signed in to Google Drive on this PC yet.",
                 "Run Setup UrbanOS.bat again (or: python scripts/data/urbanos_data.py auth) and sign in with the Google account the folder was shared with.")
-    if any(k in s for k in ("invalid_grant", "couldn't fetch token", "token expired", "oauth2: cannot fetch token", "unauthorized_client")):
-        return ("auth", "Your Google Drive sign-in has expired or was revoked.",
-                "Sign in again: python scripts/data/urbanos_data.py auth --reset")
+    if "rate_limit_exceeded" in s:
+        return ("auth", "Google OAuth hit rate_limit_exceeded (shared rclone OAuth client limit).",
+                "Configure a dedicated UrbanOS Google OAuth client (python scripts/data/urbanos_data.py set-oauth) OR choose an already downloaded local folder (--source folder:<path>).")
+    if any(k in s for k in ("invalid_grant", "couldn't fetch token", "token expired", "oauth2: cannot fetch token", "unauthorized_client", "invalid_client", "deleted_client", "access_denied")):
+        return ("auth", "Your Google Drive sign-in failed, expired, or was revoked.",
+                "Sign in again (python scripts/data/urbanos_data.py auth --reset), configure a dedicated UrbanOS OAuth client (set-oauth), or use a downloaded local folder (--source folder:<path>).")
     if any(k in s for k in ("ratelimitexceeded", "userratelimitexceeded", "too many requests", "error 429", "backenderror", "error 500", "error 502", "error 503", "connection reset", "timeout", "i/o timeout", "no such host", "eof")):
         return ("transient", "Temporary Google Drive / network problem.", "Retrying.")
     if any(k in s for k in ("insufficientfilepermissions", "insufficient permissions", "error 403", "forbidden", "the user does not have sufficient permissions")):
@@ -509,6 +523,61 @@ def rclone_conf(home: Home) -> Path:
     return home.auth / "rclone.conf"
 
 
+def parse_oauth_client_json(doc: dict) -> Optional[tuple[str, str]]:
+    """Extract (client_id, client_secret) from either flat JSON or Google Cloud Console client_secret_*.json."""
+    if not isinstance(doc, dict):
+        return None
+    node = doc.get("installed") or doc.get("web") or doc
+    if not isinstance(node, dict):
+        return None
+    cid = str(node.get("client_id") or "").strip()
+    csec = str(node.get("client_secret") or "").strip()
+    if cid and csec:
+        return (cid, csec)
+    return None
+
+
+def load_gdrive_oauth(home: Home) -> Optional[tuple[str, str]]:
+    """Resolve dedicated Google OAuth client credentials from env, gitignored .env, or %LOCALAPPDATA%/UrbanOS/auth/gdrive-oauth.json."""
+    dotenv = read_dotenv(REPO / ".env")
+    for id_key, sec_key in (
+        ("URBANOS_GDRIVE_CLIENT_ID", "URBANOS_GDRIVE_CLIENT_SECRET"),
+        ("RCLONE_DRIVE_CLIENT_ID", "RCLONE_DRIVE_CLIENT_SECRET"),
+    ):
+        cid = (os.environ.get(id_key) or dotenv.get(id_key) or "").strip()
+        csec = (os.environ.get(sec_key) or dotenv.get(sec_key) or "").strip()
+        if cid and csec:
+            return (cid, csec)
+    if home.oauth_file.is_file():
+        try:
+            return parse_oauth_client_json(read_json(home.oauth_file))
+        except (OSError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def save_gdrive_oauth(home: Home, client_id: str, client_secret: str) -> Path:
+    cid, csec = client_id.strip(), client_secret.strip()
+    if not cid or not csec:
+        raise UrbanOSDataError("Both Google OAuth Client ID and Client Secret are required.")
+    home.ensure_dirs()
+    write_json(home.oauth_file, {"client_id": cid, "client_secret": csec, "updated": now_iso()})
+    with contextlib.suppress(OSError):
+        os.chmod(home.oauth_file, stat.S_IREAD | stat.S_IWRITE)
+    return home.oauth_file
+
+
+def rclone_remote_client_id(conf: Path, name: str) -> str:
+    if not conf.is_file():
+        return ""
+    cp = configparser.RawConfigParser()
+    try:
+        cp.read(conf, encoding="utf-8")
+        return (cp.get(name, "client_id", fallback="") or "").strip()
+    except configparser.Error:
+        return ""
+
+
 def drive_source_cfg(reg: dict) -> dict:
     cfg = dict(reg.get("sources", {}).get("gdrive", {}))
     if os.environ.get("URBANOS_DRIVE_FOLDER_ID"):
@@ -558,20 +627,36 @@ def drive_auth(home: Home, reset: bool) -> None:
     rclone = find_rclone(home, download=True)
     conf = rclone_conf(home)
     name = cfg["remote_name"]
+    oauth = load_gdrive_oauth(home)
+    existing_cid = rclone_remote_client_id(conf, name)
+    if oauth and rclone_remote_configured(rclone, conf, name) and existing_cid != oauth[0]:
+        log("Dedicated UrbanOS Google OAuth client is configured; refreshing Google Drive sign-in to use it.")
+        reset = True
     if reset and conf.is_file():
         bak = conf.with_name(f"rclone.conf.old-{time.strftime('%Y%m%d-%H%M%S')}")
         os.replace(conf, bak)
         log(f"Previous sign-in moved aside to {bak.name}.")
     if not rclone_remote_configured(rclone, conf, name):
         log("")
+        if oauth:
+            log(f"Using dedicated UrbanOS Google OAuth client ({oauth[0][:24]}...).")
+        else:
+            log("Using rclone default Google OAuth client.")
+            log("If Google shows 'Error 403: rate_limit_exceeded', close the tab and choose either:")
+            log("  - dedicated UrbanOS OAuth client (set-oauth), or")
+            log("  - an already downloaded data folder on this PC.")
         log("A browser window will open. Sign in with YOUR Google account (the one the UrbanOS-Data folder")
         log("was shared with) and press Allow. UrbanOS asks for READ-ONLY access to your Drive.")
         log("The sign-in token is stored only on this PC, in " + str(conf))
         log("")
-        r = subprocess.run([str(rclone), "--config", str(conf), "config", "create", name, "drive",
-                            f"scope={cfg.get('scope', 'drive.readonly')}", f"root_folder_id={cfg['folder_id']}"])
+        args = [str(rclone), "--config", str(conf), "config", "create", name, "drive",
+                f"scope={cfg.get('scope', 'drive.readonly')}", f"root_folder_id={cfg['folder_id']}"]
+        if oauth:
+            args += [f"client_id={oauth[0]}", f"client_secret={oauth[1]}"]
+        r = subprocess.run(args)
         if r.returncode != 0 or not rclone_remote_configured(rclone, conf, name):
-            raise UrbanOSDataError("Google Drive sign-in did not complete.", "Run the step again; make sure you press Allow in the browser.")
+            raise SourceError("auth", "Google Drive sign-in did not complete.",
+                              "Retry sign-in, configure a dedicated UrbanOS OAuth client (set-oauth), or choose an already downloaded data folder.")
     with contextlib.suppress(OSError):
         os.chmod(conf, stat.S_IREAD | stat.S_IWRITE)
     # access test: list the releases folder
@@ -1228,6 +1313,8 @@ def cmd_update(a) -> int:
         warn(f"release {version} is not marked approved yet.")
     install_release(home, version, a.source, profile=a.profile, keep_archives=a.keep_archives, repair=a.repair,
                     interactive_auth=not a.no_auth)
+    if a.source:
+        home.save_config(source=a.source)
     ensure_working_db(home, version)  # creates one only if there is none; never replaces
     home.set_active(version)
     write_env_files(home, version)
@@ -1287,6 +1374,8 @@ def cmd_status(a) -> int:
     log(f"Active release:   {home.active().get('release')}")
     log(f"Installed:        {', '.join(home.installed()) or 'none'}")
     log(f"Data source:      {home.config().get('source', reg.get('default_source'))}")
+    oauth = load_gdrive_oauth(home)
+    log(f"Drive OAuth:      {f'dedicated UrbanOS client ({oauth[0][:24]}...)' if oauth else 'rclone default client'}")
     log("Approved/known releases:")
     for r in reg.get("releases", []):
         log(f"  {r['version']:12s} {r.get('status', ''):10s} {r.get('date', '')}  {r.get('notes', '')}")
@@ -1308,6 +1397,80 @@ def cmd_auth(a) -> int:
     return 0
 
 
+def cmd_set_oauth(a) -> int:
+    home = Home(a.home or default_home())
+    if a.clear:
+        if home.oauth_file.is_file():
+            home.oauth_file.unlink()
+            log(f"Removed dedicated Google OAuth client config: {home.oauth_file}")
+        else:
+            log("No dedicated Google OAuth client config was saved.")
+        return 0
+    if a.json:
+        p = Path(a.json).expanduser().resolve()
+        if not p.is_file():
+            raise UrbanOSDataError(f"OAuth JSON file not found: {p}")
+        try:
+            parsed = parse_oauth_client_json(json.loads(p.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError) as e:
+            raise UrbanOSDataError(f"Could not read {p}: {e}")
+        if not parsed:
+            raise UrbanOSDataError(f"{p} does not contain client_id and client_secret (expected Google Cloud Desktop OAuth JSON).")
+        cid, csec = parsed
+    elif a.client_id:
+        cid = a.client_id.strip()
+        if a.client_secret_stdin:
+            csec = sys.stdin.readline().replace(chr(0xFEFF), "").strip()
+        elif a.client_secret:
+            csec = a.client_secret.strip()
+        elif not sys.stdin.isatty():
+            csec = sys.stdin.readline().replace(chr(0xFEFF), "").strip()
+        else:
+            csec = getpass.getpass("Paste Google OAuth Client Secret (input hidden): ").strip()
+    else:
+        log("Configure dedicated UrbanOS Google OAuth client (stored outside git in %LOCALAPPDATA%\\UrbanOS\\auth):")
+        log("  Option A: paste the path to a downloaded Google Cloud client_secret_*.json file")
+        log("  Option B: press Enter and paste Client ID + Client Secret manually")
+        raw_path = input("Path to client_secret JSON (or Enter to paste ID/Secret): ").strip().strip('"')
+        if raw_path:
+            return cmd_set_oauth(argparse.Namespace(home=a.home, json=raw_path, client_id=None, client_secret=None,
+                                                    client_secret_stdin=False, clear=False))
+        cid = input("Google OAuth Client ID: ").strip()
+        csec = sys.stdin.readline().replace(chr(0xFEFF), "").strip() if not sys.stdin.isatty() else getpass.getpass("Google OAuth Client Secret (input hidden): ").strip()
+    dest = save_gdrive_oauth(home, cid, csec)
+    log(f"Dedicated UrbanOS Google OAuth client saved to {dest} (gitignored/outside repo).")
+    return 0
+
+
+def cmd_inspect_folder(a) -> int:
+    """Verify whether a local folder contains the archives expected for `release` (supports all 3 layouts)."""
+    reg = load_registry()
+    version = a.release or current_release(reg)
+    manifest = load_manifest(version)
+    assets = assets_for(manifest, a.profile)
+    folder = Path(a.path).expanduser()
+    if not folder.is_dir():
+        raise UrbanOSDataError(f"Selected folder does not exist: {folder}")
+    src = FolderSource(folder)
+    missing = []
+    found_bytes = 0
+    for asset in assets:
+        p = src._path(f"{version}/{asset['file']}")
+        if not p.is_file():
+            missing.append(asset["file"])
+        elif p.stat().st_size != asset["bytes"]:
+            missing.append(f"{asset['file']} (incomplete: {p.stat().st_size:,} / {asset['bytes']:,} bytes)")
+        else:
+            found_bytes += asset["bytes"]
+    if missing:
+        raise UrbanOSDataError(
+            f"Folder {folder} does not have all archives for release {version} ({len(missing)} missing/incomplete: {', '.join(missing[:3])}).",
+            f"Select the folder containing 'urbanos-data-{version}-*.zip' (or containing '{version}' / 'releases\\{version}')."
+        )
+    log(f"OK  Found all {len(assets)} archives for release {version} ({human(found_bytes)}) in {folder}.")
+    return 0
+
+
 def cmd_set_token(a) -> int:
     fe = REPO / "frontend" / ".env"
     if not fe.is_file():
@@ -1316,7 +1479,7 @@ def cmd_set_token(a) -> int:
     if a.if_missing and cesium_token_state() != "missing":
         log("Cesium ion token already set in frontend/.env (kept).")
         return 0
-    if a.stdin:
+    if a.stdin or not sys.stdin.isatty():
         tok = sys.stdin.readline().replace(chr(0xFEFF), "").strip()  # PowerShell 5.1 pipes a byte-order mark
     else:
         log("Create a free token at https://ion.cesium.com/tokens (Default token or a new one with default scopes).")
@@ -1518,9 +1681,13 @@ def cmd_upload(a) -> int:
     if not cfg.get("folder_id"):
         raise UrbanOSDataError("Set sources.gdrive.folder_id in data-registry/registry.json first.")
     name = "urbanos-gdrive-maintainer"
+    oauth = load_gdrive_oauth(home)
     if not rclone_remote_configured(rclone, conf, name):
         log("Sign in with the MAINTAINER Google account (owner/editor of UrbanOS-Data); this grants upload access.")
-        r = subprocess.run([str(rclone), "--config", str(conf), "config", "create", name, "drive", "scope=drive", f"root_folder_id={cfg['folder_id']}"])
+        args = [str(rclone), "--config", str(conf), "config", "create", name, "drive", "scope=drive", f"root_folder_id={cfg['folder_id']}"]
+        if oauth:
+            args += [f"client_id={oauth[0]}", f"client_secret={oauth[1]}"]
+        r = subprocess.run(args)
         if r.returncode != 0:
             raise UrbanOSDataError("Maintainer sign-in failed.")
     target = f"{name}:{cfg.get('releases_path', 'releases')}/{a.version}"
@@ -1598,6 +1765,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     sp = sub.add_parser("auth", help="sign in to Google Drive (read-only)")
     sp.add_argument("--reset", action="store_true")
     sp.set_defaults(fn=cmd_auth)
+    sp = sub.add_parser("set-oauth", help="save dedicated UrbanOS Google OAuth client credentials outside the repository")
+    sp.add_argument("--json", help="path to downloaded Google Cloud client_secret_*.json")
+    sp.add_argument("--client-id")
+    sp.add_argument("--client-secret")
+    sp.add_argument("--client-secret-stdin", action="store_true")
+    sp.add_argument("--clear", action="store_true", help="remove saved OAuth client credentials")
+    sp.set_defaults(fn=cmd_set_oauth)
+    sp = sub.add_parser("inspect-folder", help="check whether a local folder contains all release archives")
+    sp.add_argument("--path", required=True)
+    sp.add_argument("--release")
+    sp.add_argument("--profile", default="complete", choices=["complete", "research"])
+    sp.set_defaults(fn=cmd_inspect_folder)
     sp = sub.add_parser("set-token", help="save your Cesium ion token to frontend/.env")
     sp.add_argument("--if-missing", action="store_true")
     sp.add_argument("--stdin", action="store_true", help="read the token from standard input")

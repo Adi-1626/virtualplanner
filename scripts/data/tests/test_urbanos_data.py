@@ -297,12 +297,78 @@ def test_managed_block_preserves_user_lines(tmp_path):
 @pytest.mark.parametrize("stderr,kind", [
     ("Failed to create file system: didn't find section in config file", "auth"),
     ("couldn't fetch token: invalid_grant: Token has been expired or revoked", "auth"),
+    ("Error 403: rate_limit_exceeded", "auth"),
     ("googleapi: Error 403: The user does not have sufficient permissions for this file., insufficientFilePermissions", "permission"),
     ("error reading source root directory: directory not found", "missing"),
     ("googleapi: Error 429: Too Many Requests, rateLimitExceeded", "transient"),
 ])
 def test_rclone_errors_are_classified(stderr, kind):
     assert ud.classify_rclone_error(stderr)[0] == kind
+
+
+def test_folder_source_direct_and_releases_root_layouts(env, tmp_path):
+    rel = env.build("2026.12.0")  # files directly inside rel: out/2026.12.0/urbanos-data-*.zip
+    # Layout A: direct version folder selected in folder picker
+    assert run(env, "inspect-folder", "--path", str(rel)) == 0
+    assert run(env, "provision", "--source", f"folder:{rel}") == 0
+    assert run(env, "verify") == 0
+
+    # Layout B: UrbanOS-Data root containing releases/<version>/*.zip
+    root_home = tmp_path / "home2"
+    drive_root = tmp_path / "UrbanOS-Data"
+    (drive_root / "releases" / "2026.12.0").mkdir(parents=True)
+    for zf in rel.glob("*.zip"):
+        (drive_root / "releases" / "2026.12.0" / zf.name).write_bytes(zf.read_bytes())
+    assert ud.main(["inspect-folder", "--path", str(drive_root)]) == 0
+    assert ud.main(["--home", str(root_home), "provision", "--source", f"folder:{drive_root}"]) == 0
+    assert ud.main(["--home", str(root_home), "verify"]) == 0
+
+
+def test_custom_oauth_client_config_and_rclone_args(env, tmp_path, monkeypatch):
+    # Test importing Google Cloud Console installed client JSON
+    raw_json = tmp_path / "client_secret_123.apps.googleusercontent.com.json"
+    raw_json.write_text(json.dumps({
+        "installed": {
+            "client_id": "123-abc.apps.googleusercontent.com",
+            "client_secret": "GOCSPX-secret-value",
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+        }
+    }), encoding="utf-8")
+    assert run(env, "set-oauth", "--json", str(raw_json)) == 0
+    home = ud.Home(env.home)
+    assert home.oauth_file.is_file()
+    assert not list(env.repo.rglob("*oauth*"))
+    assert ud.load_gdrive_oauth(home) == ("123-abc.apps.googleusercontent.com", "GOCSPX-secret-value")
+
+    # Configure folder_id + fake rclone and verify drive_auth passes client_id/client_secret
+    reg_p = env.repo / "data-registry" / "registry.json"
+    reg = json.loads(reg_p.read_text(encoding="utf-8"))
+    reg["sources"]["gdrive"]["folder_id"] = "folder123"
+    reg_p.write_text(json.dumps(reg), encoding="utf-8")
+
+    fake_rclone = tmp_path / "rclone.exe"
+    fake_rclone.write_text("stub", encoding="utf-8")
+    monkeypatch.setattr(ud, "find_rclone", lambda h, download: fake_rclone)
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        class R:
+            returncode = 0
+            stdout = "x:\n" if "listremotes" in cmd else "[]"
+            stderr = ""
+        if "create" in cmd:
+            ud.rclone_conf(home).parent.mkdir(parents=True, exist_ok=True)
+            ud.rclone_conf(home).write_text("[x]\ntype = drive\nclient_id = 123-abc.apps.googleusercontent.com\n", encoding="utf-8")
+        return R()
+
+    monkeypatch.setattr(ud.subprocess, "run", fake_run)
+    assert run(env, "auth") == 0
+    create_calls = [c for c in calls if "create" in c]
+    assert create_calls, "rclone config create should have been invoked"
+    assert "client_id=123-abc.apps.googleusercontent.com" in create_calls[0]
+    assert "client_secret=GOCSPX-secret-value" in create_calls[0]
 
 
 def test_gdrive_without_folder_id_gives_maintainer_instruction(env, capsys):
